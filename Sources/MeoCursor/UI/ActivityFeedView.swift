@@ -104,13 +104,15 @@ final class ActivityFeedView: NSView {
         let evolutionH = sizes.evolution
         let div = Self.dividerHit
 
+        // Dividers sit in the seams between panels so they don't steal list clicks.
         composer.frame = NSRect(x: 0, y: 0, width: bounds.width, height: composerH)
-        composerDivider.frame = NSRect(x: 0, y: composerH - div / 2, width: bounds.width, height: div)
+        composerDivider.frame = NSRect(x: 0, y: composerH, width: bounds.width, height: div)
 
-        evolution.frame = NSRect(x: 0, y: composerH, width: bounds.width, height: evolutionH)
+        let evolutionY = composerH + div
+        evolution.frame = NSRect(x: 0, y: evolutionY, width: bounds.width, height: evolutionH)
         evolutionDivider.frame = NSRect(
             x: 0,
-            y: composerH + evolutionH - div / 2,
+            y: evolutionY + evolutionH,
             width: bounds.width,
             height: div
         )
@@ -130,7 +132,7 @@ final class ActivityFeedView: NSView {
             width: max(0, bounds.width - 180 - (clearFilterButton.isHidden ? 0 : btnW + 8)),
             height: 20
         )
-        let bottomStack = composerH + evolutionH
+        let bottomStack = composerH + div + evolutionH + div
         let scrollH = max(0, bounds.height - Self.headerH - bottomStack)
         scroll.frame = NSRect(x: 0, y: bottomStack, width: bounds.width, height: scrollH)
         emptyLabel.frame = NSRect(
@@ -150,7 +152,7 @@ final class ActivityFeedView: NSView {
     private func clampedPanelHeights() -> (composer: CGFloat, evolution: CGFloat) {
         var composerH = Preferences.composerPanelHeight
         var evolutionH = Preferences.evolutionPanelHeight
-        let available = max(0, bounds.height - Self.headerH - Self.minFeedH)
+        let available = max(0, bounds.height - Self.headerH - Self.minFeedH - Self.dividerHit * 2)
         if composerH + evolutionH > available, available > 0 {
             let scale = available / (composerH + evolutionH)
             composerH = max(Self.minComposerH, floor(composerH * scale))
@@ -163,7 +165,10 @@ final class ActivityFeedView: NSView {
         let sizes = clampedPanelHeights()
         let maxComposer = min(
             Self.maxComposerH,
-            max(Self.minComposerH, bounds.height - Self.headerH - Self.minFeedH - sizes.evolution)
+            max(
+                Self.minComposerH,
+                bounds.height - Self.headerH - Self.minFeedH - sizes.evolution - Self.dividerHit * 2
+            )
         )
         let next = min(max(yInFeed, Self.minComposerH), maxComposer)
         Preferences.composerPanelHeight = next
@@ -174,9 +179,12 @@ final class ActivityFeedView: NSView {
 
     private func handleEvolutionDividerDrag(_ yInFeed: CGFloat) {
         let composerH = Preferences.composerPanelHeight
-        let maxTop = bounds.height - Self.headerH - Self.minFeedH
-        let rawEvolution = yInFeed - composerH
-        let maxEvolution = min(Self.maxEvolutionH, max(Self.minEvolutionH, maxTop - composerH))
+        let maxTop = bounds.height - Self.headerH - Self.minFeedH - Self.dividerHit
+        let rawEvolution = yInFeed - composerH - Self.dividerHit
+        let maxEvolution = min(
+            Self.maxEvolutionH,
+            max(Self.minEvolutionH, maxTop - composerH - Self.dividerHit)
+        )
         let next = min(max(rawEvolution, Self.minEvolutionH), maxEvolution)
         Preferences.evolutionPanelHeight = next
         needsLayout = true
@@ -307,11 +315,14 @@ final class ActivityFeedView: NSView {
     }
 
     private func handleEvolutionSelect(_ item: EvolutionSuggestion) {
-        // Selecting a next-step prompt is not a meta refresh — don't arm wait.
+        let prompt = item.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !prompt.isEmpty else { return }
+        // Always fill first; only send when「点选即发」is on.
+        // Wait-arming still happens inside composer.onSubmit when the text is a meta-prompt.
         if Preferences.evolutionAutoSend {
-            composer.fillAndSubmit(item.prompt)
+            composer.fillAndSubmit(prompt)
         } else {
-            composer.setText(item.prompt)
+            composer.setText(prompt)
         }
     }
 

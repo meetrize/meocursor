@@ -146,7 +146,9 @@ enum EvolutionPresenter {
     }
 
     private static func displaySuggestions(context: EvolutionContext) -> [EvolutionSuggestion] {
-        if let skill = EvolutionStore.skillSuggestions(for: context.projectID), !skill.isEmpty {
+        // Prefer Skill JSON only when it returned a reasonably full set; otherwise
+        // show the local full catalog (完善/测试/提高/新需求/创意…).
+        if let skill = EvolutionStore.skillSuggestions(for: context.projectID), skill.count >= 4 {
             return skill
         }
         return EvolutionHeuristicEngine.suggestions(from: context)

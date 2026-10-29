@@ -137,15 +137,31 @@ final class PromptComposerView: NSView, NSTextViewDelegate {
 
     /// Replace composer text (e.g. from evolution suggestion). Does not submit.
     func setText(_ text: String) {
-        textView.string = text
-        textView.scrollToEndOfDocument(nil)
+        if let storage = textView.textStorage {
+            storage.beginEditing()
+            storage.setAttributedString(NSAttributedString(
+                string: text,
+                attributes: [
+                    .font: Theme.bodyFont(size: 13),
+                    .foregroundColor: Theme.primaryText,
+                ]
+            ))
+            storage.endEditing()
+        } else {
+            textView.string = text
+        }
+        textView.scrollToBeginningOfDocument(nil)
         window?.makeFirstResponder(textView)
+        needsLayout = true
     }
 
     /// Fill text and submit if non-empty and a target project is selected.
     func fillAndSubmit(_ text: String) {
         setText(text)
-        submitIfPossible()
+        // Defer submit one turn so the text view has committed the string.
+        DispatchQueue.main.async { [weak self] in
+            self?.submitIfPossible()
+        }
     }
 
     // MARK: - Actions

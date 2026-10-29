@@ -19,10 +19,15 @@ final class EvolutionPanelView: NSView {
     private let scroll = NSScrollView()
     private let document = FlippedClipView()
     private let emptyLabel = NSTextField(wrappingLabelWithString: "")
+    private let tipOverlay = EvolutionTipOverlay()
 
     private var rowViews: [EvolutionRowView] = []
     private var suggestions: [EvolutionSuggestion] = []
+    private var lastSuggestionIDs: [String] = []
     private var isWaiting = false
+    private weak var tipOwner: EvolutionRowView?
+    /// Last mouse location in panel coords (for tip follow).
+    private var tipMouseInPanel: NSPoint?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -83,12 +88,20 @@ final class EvolutionPanelView: NSView {
         emptyLabel.textColor = Theme.secondaryText
         emptyLabel.alignment = .left
         addSubview(emptyLabel)
+
+        tipOverlay.isHidden = true
+        addSubview(tipOverlay)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
     override var mouseDownCanMoveWindow: Bool { false }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        window?.acceptsMouseMovedEvents = true
+    }
 
     override func layout() {
         super.layout()
@@ -137,11 +150,15 @@ final class EvolutionPanelView: NSView {
         scroll.frame = NSRect(x: 0, y: 0, width: w, height: max(0, listTop))
         emptyLabel.frame = NSRect(x: inset, y: 8, width: max(0, w - inset * 2), height: max(0, listTop - 16))
         relayoutRows()
+        layoutTipOverlay()
+        addSubview(tipOverlay, positioned: .above, relativeTo: nil)
     }
 
     func apply(state: EvolutionState) {
         suggestions = state.suggestions
-        statusLabel.stringValue = state.statusDetail
+        let count = suggestions.count
+        let base = state.statusDetail
+        statusLabel.stringValue = count > 0 ? "\(base) · \(count) 条" : base
         autoSendButton.state = Preferences.evolutionAutoSend ? .on : .off
         refreshSendButton.state = Preferences.evolutionRefreshAutoSend ? .on : .off
 
@@ -154,17 +171,82 @@ final class EvolutionPanelView: NSView {
         parseButton.isEnabled = enableActions
 
         if suggestions.isEmpty {
+            hideTip()
             emptyLabel.isHidden = false
             scroll.isHidden = true
-            emptyLabel.stringValue = emptyMessage(for: state.status)
             document.subviews.forEach { $0.removeFromSuperview() }
             rowViews.removeAll()
+            lastSuggestionIDs = []
+            emptyLabel.stringValue = emptyMessage(for: state.status)
         } else {
             emptyLabel.isHidden = true
             scroll.isHidden = false
-            rebuildRows()
+            let ids = suggestions.map(\.id)
+            if ids != lastSuggestionIDs {
+                rebuildRows()
+                lastSuggestionIDs = ids
+            } else {
+                for (view, item) in zip(rowViews, suggestions) {
+                    view.apply(item)
+                }
+            }
         }
         needsLayout = true
+    }
+
+    // MARK: - Tip (follows mouse; never intercepts clicks)
+
+    fileprivate func showTip(text: String, from row: EvolutionRowView, mouseInWindow: NSPoint) {
+        tipOwner = row
+        tipMouseInPanel = convert(mouseInWindow, from: nil)
+        tipOverlay.setText(text)
+        tipOverlay.isHidden = false
+        layoutTipOverlay()
+        addSubview(tipOverlay, positioned: .above, relativeTo: nil)
+    }
+
+    fileprivate func moveTip(mouseInWindow: NSPoint) {
+        guard !tipOverlay.isHidden else { return }
+        tipMouseInPanel = convert(mouseInWindow, from: nil)
+        layoutTipOverlay()
+    }
+
+    fileprivate func hideTip(from row: EvolutionRowView? = nil) {
+        if let row, tipOwner != nil, tipOwner !== row { return }
+        tipOwner = nil
+        tipMouseInPanel = nil
+        tipOverlay.isHidden = true
+    }
+
+    private func hideTip() {
+        tipOwner = nil
+        tipMouseInPanel = nil
+        tipOverlay.isHidden = true
+    }
+
+    private func layoutTipOverlay() {
+        guard !tipOverlay.isHidden else { return }
+        let tipW = min(340, max(200, bounds.width * 0.55))
+        let tipH = tipOverlay.preferredHeight(forWidth: tipW)
+        let mouse = tipMouseInPanel ?? NSPoint(x: bounds.midX, y: bounds.midY)
+
+        // Prefer right-below the cursor so the tip does not cover the hovered row.
+        var x = mouse.x + 16
+        var y = mouse.y - tipH - 12
+        if x + tipW > bounds.width - 6 {
+            x = mouse.x - tipW - 16
+        }
+        if y < 4 {
+            y = mouse.y + 18
+        }
+        x = min(max(6, x), max(6, bounds.width - tipW - 6))
+        y = min(max(4, y), max(4, bounds.height - tipH - 4))
+        tipOverlay.frame = NSRect(x: x, y: y, width: tipW, height: tipH)
+    }
+
+    fileprivate func selectSuggestion(_ item: EvolutionSuggestion) {
+        hideTip()
+        onSelectSuggestion?(item)
     }
 
     // MARK: - Actions
@@ -194,13 +276,13 @@ final class EvolutionPanelView: NSView {
     // MARK: - Rows
 
     private func rebuildRows() {
+        hideTip()
         document.subviews.forEach { $0.removeFromSuperview() }
         rowViews.removeAll()
         for item in suggestions {
             let row = EvolutionRowView(frame: .zero)
+            row.panel = self
             row.apply(item)
-            let captured = item
-            row.onSelect = { [weak self] in self?.onSelectSuggestion?(captured) }
             document.addSubview(row)
             rowViews.append(row)
         }
@@ -210,8 +292,8 @@ final class EvolutionPanelView: NSView {
     private func relayoutRows() {
         let width = max(scroll.contentSize.width, scroll.bounds.width, bounds.width)
         guard width > 1 else { return }
-        let rowH: CGFloat = 36
-        let gap: CGFloat = 2
+        let rowH: CGFloat = 40
+        let gap: CGFloat = 3
         var y: CGFloat = 4
         for row in rowViews {
             row.frame = NSRect(x: 8, y: y, width: max(0, width - 16), height: rowH)
@@ -241,18 +323,88 @@ final class EvolutionPanelView: NSView {
     }
 }
 
+// MARK: - Tip overlay (same window; ignores mouse)
+
+private final class EvolutionTipOverlay: NSView {
+    private let scroll = NSScrollView()
+    private let textView = NSTextView()
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.backgroundColor = Theme.panel.cgColor
+        layer?.cornerRadius = 8
+        layer?.borderWidth = 1
+        layer?.borderColor = Theme.divider.cgColor
+        layer?.shadowOpacity = 0.2
+        layer?.shadowRadius = 8
+        layer?.shadowOffset = CGSize(width: 0, height: -2)
+
+        textView.isEditable = false
+        textView.isSelectable = false
+        textView.drawsBackground = false
+        textView.font = Theme.bodyFont(size: 12)
+        textView.textColor = Theme.primaryText
+        textView.textContainerInset = NSSize(width: 10, height: 8)
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.textContainer?.widthTracksTextView = true
+
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = false
+        scroll.autohidesScrollers = true
+        scroll.borderType = .noBorder
+        scroll.documentView = textView
+        addSubview(scroll)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func layout() {
+        super.layout()
+        scroll.frame = bounds
+        let w = max(1, bounds.width - 8)
+        textView.textContainer?.containerSize = NSSize(width: w, height: .greatestFiniteMagnitude)
+        if let lm = textView.layoutManager, let tc = textView.textContainer {
+            lm.ensureLayout(for: tc)
+            let used = lm.usedRect(for: tc)
+            textView.frame = NSRect(x: 0, y: 0, width: w, height: max(bounds.height, used.height + 20))
+        }
+    }
+
+    func setText(_ text: String) {
+        textView.string = text
+        needsLayout = true
+    }
+
+    func preferredHeight(forWidth width: CGFloat) -> CGFloat {
+        textView.textContainer?.containerSize = NSSize(width: max(1, width - 8), height: .greatestFiniteMagnitude)
+        if let lm = textView.layoutManager, let tc = textView.textContainer {
+            lm.ensureLayout(for: tc)
+            let used = lm.usedRect(for: tc)
+            return min(220, max(56, used.height + 24))
+        }
+        return 100
+    }
+}
+
 // MARK: - Row
 
 private final class EvolutionRowView: NSView {
-    var onSelect: (() -> Void)?
+    weak var panel: EvolutionPanelView?
 
     private let kindLabel = NSTextField(labelWithString: "")
     private let titleLabel = NSTextField(labelWithString: "")
     private let summaryLabel = NSTextField(labelWithString: "")
-    private var fullPrompt = ""
+    private var suggestion: EvolutionSuggestion?
+    private var tipText = ""
     private var trackingArea: NSTrackingArea?
-    private var hoverPopover: NSPopover?
-    private var hoverWorkItem: DispatchWorkItem?
+    private var showTipWork: DispatchWorkItem?
+    private var isHovering = false
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -260,21 +412,22 @@ private final class EvolutionRowView: NSView {
         layer?.cornerRadius = 5
         layer?.backgroundColor = Theme.background.cgColor
 
+        for label in [kindLabel, titleLabel, summaryLabel] {
+            label.isEditable = false
+            label.isSelectable = false
+            label.isBezeled = false
+            label.drawsBackground = false
+            label.refusesFirstResponder = true
+            addSubview(label)
+        }
         kindLabel.font = Theme.monoFont(size: 10)
         kindLabel.alignment = .center
-        kindLabel.refusesFirstResponder = true
         titleLabel.font = Theme.bodyFont(size: 12)
         titleLabel.textColor = Theme.primaryText
         titleLabel.lineBreakMode = .byTruncatingTail
-        titleLabel.refusesFirstResponder = true
         summaryLabel.font = Theme.bodyFont(size: 11)
         summaryLabel.textColor = Theme.secondaryText
         summaryLabel.lineBreakMode = .byTruncatingTail
-        summaryLabel.refusesFirstResponder = true
-
-        for v in [kindLabel, titleLabel, summaryLabel] as [NSView] {
-            addSubview(v)
-        }
     }
 
     @available(*, unavailable)
@@ -282,20 +435,19 @@ private final class EvolutionRowView: NSView {
 
     override var mouseDownCanMoveWindow: Bool { false }
 
-    /// Route all hits to the row so hover / click aren't stolen by NSTextField subviews.
+    /// `point` is in the **superview** coordinate system — must test `frame`, not `bounds`.
+    /// Using bounds made only the y≈0…rowH band clickable (looked like “only first row works”).
     override func hitTest(_ point: NSPoint) -> NSView? {
-        guard !isHidden, alphaValue > 0.01, bounds.contains(point) else { return nil }
+        guard !isHidden, alphaValue > 0.01, frame.contains(point) else { return nil }
         return self
     }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let trackingArea {
-            removeTrackingArea(trackingArea)
-        }
+        if let trackingArea { removeTrackingArea(trackingArea) }
         let area = NSTrackingArea(
             rect: bounds,
-            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
             owner: self,
             userInfo: nil
         )
@@ -306,24 +458,37 @@ private final class EvolutionRowView: NSView {
     override func layout() {
         super.layout()
         let w = bounds.width
-        kindLabel.frame = NSRect(x: 6, y: 8, width: 44, height: 20)
-        titleLabel.frame = NSRect(x: 56, y: 16, width: max(40, w - 64), height: 16)
-        summaryLabel.frame = NSRect(x: 56, y: 2, width: max(40, w - 64), height: 14)
+        kindLabel.frame = NSRect(x: 6, y: 10, width: 44, height: 20)
+        titleLabel.frame = NSRect(x: 56, y: 18, width: max(40, w - 64), height: 16)
+        summaryLabel.frame = NSRect(x: 56, y: 3, width: max(40, w - 64), height: 14)
     }
 
     override func mouseEntered(with event: NSEvent) {
+        isHovering = true
         layer?.backgroundColor = Theme.divider.withAlphaComponent(0.45).cgColor
-        scheduleHoverCard()
+        scheduleTip(at: event.locationInWindow)
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        guard isHovering else { return }
+        panel?.moveTip(mouseInWindow: event.locationInWindow)
     }
 
     override func mouseExited(with event: NSEvent) {
+        isHovering = false
         layer?.backgroundColor = Theme.background.cgColor
-        cancelHoverCard()
+        showTipWork?.cancel()
+        showTipWork = nil
+        panel?.hideTip(from: self)
     }
 
     override func mouseDown(with event: NSEvent) {
-        cancelHoverCard()
-        onSelect?()
+        guard let suggestion else { return }
+        showTipWork?.cancel()
+        showTipWork = nil
+        // Capture prompt now — panel may refresh rows on the next tick.
+        let item = suggestion
+        panel?.selectSuggestion(item)
     }
 
     override func resetCursorRects() {
@@ -331,6 +496,7 @@ private final class EvolutionRowView: NSView {
     }
 
     func apply(_ item: EvolutionSuggestion) {
+        suggestion = item
         kindLabel.stringValue = item.kind.label
         kindLabel.textColor = kindColor(item.kind)
         titleLabel.stringValue = item.title
@@ -338,7 +504,7 @@ private final class EvolutionRowView: NSView {
             .replacingOccurrences(of: "\n", with: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         summaryLabel.stringValue = TranscriptPreviewReader.abbreviate(oneLine, limit: 72)
-        fullPrompt = [
+        tipText = [
             "【\(item.kind.label)】\(item.title)",
             item.rationale.isEmpty ? nil : "依据：\(item.rationale)",
             "来源：\(item.source == .skill ? "Skill 解析" : "本地启发")",
@@ -358,62 +524,13 @@ private final class EvolutionRowView: NSView {
         }
     }
 
-    // MARK: - Hover card (AppKit tooltips fail for long multi-line prompts)
-
-    private func scheduleHoverCard() {
-        cancelHoverCard(closeOnly: false)
+    private func scheduleTip(at mouseInWindow: NSPoint) {
+        showTipWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            self?.showHoverCard()
+            guard let self, self.isHovering else { return }
+            self.panel?.showTip(text: self.tipText, from: self, mouseInWindow: mouseInWindow)
         }
-        hoverWorkItem = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
-    }
-
-    private func cancelHoverCard(closeOnly: Bool = true) {
-        hoverWorkItem?.cancel()
-        hoverWorkItem = nil
-        if closeOnly || hoverPopover?.isShown == true {
-            hoverPopover?.performClose(nil)
-            hoverPopover = nil
-        }
-    }
-
-    private func showHoverCard() {
-        guard window != nil, !fullPrompt.isEmpty else { return }
-        if hoverPopover?.isShown == true { return }
-
-        let width: CGFloat = 380
-        let textHeight = min(320, max(80, CGFloat(fullPrompt.split(separator: "\n").count) * 16 + 40))
-
-        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: width - 16, height: textHeight))
-        textView.string = fullPrompt
-        textView.isEditable = false
-        textView.isSelectable = true
-        textView.drawsBackground = false
-        textView.font = Theme.bodyFont(size: 12)
-        textView.textColor = Theme.primaryText
-        textView.textContainerInset = NSSize(width: 8, height: 8)
-        textView.isVerticallyResizable = true
-        textView.isHorizontallyResizable = false
-        textView.textContainer?.widthTracksTextView = true
-        textView.textContainer?.containerSize = NSSize(width: width - 16, height: .greatestFiniteMagnitude)
-
-        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: width, height: textHeight))
-        scroll.hasVerticalScroller = true
-        scroll.hasHorizontalScroller = false
-        scroll.borderType = .noBorder
-        scroll.documentView = textView
-        scroll.drawsBackground = false
-
-        let vc = NSViewController()
-        vc.view = scroll
-
-        let pop = NSPopover()
-        pop.contentSize = NSSize(width: width, height: textHeight)
-        pop.behavior = .transient
-        pop.animates = true
-        pop.contentViewController = vc
-        hoverPopover = pop
-        pop.show(relativeTo: bounds, of: self, preferredEdge: .maxX)
+        showTipWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
     }
 }
