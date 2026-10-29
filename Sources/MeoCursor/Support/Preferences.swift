@@ -116,9 +116,9 @@ enum Preferences {
     static var evolutionFixedSectionRatio: CGFloat {
         get {
             let v = defaults.double(forKey: Keys.evolutionFixedSectionRatio)
-            return v >= 0.2 && v <= 0.8 ? CGFloat(v) : 0.42
+            return v >= 0.12 && v <= 0.8 ? CGFloat(v) : 0.22
         }
-        set { defaults.set(Double(min(max(newValue, 0.2), 0.8)), forKey: Keys.evolutionFixedSectionRatio) }
+        set { defaults.set(Double(min(max(newValue, 0.12), 0.8)), forKey: Keys.evolutionFixedSectionRatio) }
     }
 
     private enum Keys {

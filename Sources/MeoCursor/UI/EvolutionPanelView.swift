@@ -15,7 +15,7 @@ final class EvolutionPanelView: NSView {
     private let refreshSendButton = NSButton(checkboxWithTitle: "点选直发", target: nil, action: nil)
     private let autoSendButton = NSButton(checkboxWithTitle: "建议即发", target: nil, action: nil)
 
-    private let fixedHeader = NSTextField(labelWithString: "① 固定提问（点选填入 → 发给 Cursor）")
+    private let fixedHeader = NSTextField(labelWithString: "① 固定提问")
     private let parsedHeader = NSTextField(labelWithString: "② 回答拆解（解析后可点选填入）")
     private let fixedScroll = NSScrollView()
     private let parsedScroll = NSScrollView()
@@ -25,20 +25,26 @@ final class EvolutionPanelView: NSView {
     private let sectionDivider = HorizontalSplitDivider()
     private let tipOverlay = EvolutionTipOverlay()
 
-    private var fixedRows: [EvolutionRowView] = []
+    private var fixedChips: [EvolutionChipButton] = []
     private var parsedRows: [EvolutionRowView] = []
     private var fixedItems: [EvolutionSuggestion] = []
     private var parsedItems: [EvolutionSuggestion] = []
     private var lastFixedIDs: [String] = []
     private var lastParsedIDs: [String] = []
     private var isWaiting = false
-    private weak var tipOwner: EvolutionRowView?
+    private weak var tipOwner: NSView?
     private var tipMouseInPanel: NSPoint?
+    /// Locked when tip is shown; moveTip only repositions, never resizes.
+    private var tipLockedSize: NSSize = .zero
 
     private static let toolbarH: CGFloat = 28
     private static let sectionHeaderH: CGFloat = 18
     private static let dividerH: CGFloat = 8
-    private static let minScrollH: CGFloat = 48
+    private static let minFixedScrollH: CGFloat = 34
+    private static let minParsedScrollH: CGFloat = 56
+    private static let chipH: CGFloat = 26
+    private static let chipGap: CGFloat = 6
+    fileprivate static let chipMaxW: CGFloat = 280
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -82,8 +88,8 @@ final class EvolutionPanelView: NSView {
             addSubview(header)
         }
 
-        configureScroll(fixedScroll, document: fixedDoc)
-        configureScroll(parsedScroll, document: parsedDoc)
+        configureScroll(fixedScroll, document: fixedDoc, horizontal: true)
+        configureScroll(parsedScroll, document: parsedDoc, horizontal: false)
         addSubview(fixedScroll)
         addSubview(parsedScroll)
 
@@ -112,13 +118,12 @@ final class EvolutionPanelView: NSView {
         window?.acceptsMouseMovedEvents = true
     }
 
-    private func configureScroll(_ scroll: NSScrollView, document: FlippedClipView) {
+    private func configureScroll(_ scroll: NSScrollView, document: FlippedClipView, horizontal: Bool) {
         document.wantsLayer = true
         document.layer?.backgroundColor = Theme.panel.cgColor
         scroll.drawsBackground = false
-        scroll.hasVerticalScroller = true
-        scroll.hasHorizontalScroller = false
-        // Show scroller when content overflows; hide when it fits.
+        scroll.hasVerticalScroller = !horizontal
+        scroll.hasHorizontalScroller = horizontal
         scroll.autohidesScrollers = true
         scroll.scrollerStyle = .overlay
         scroll.borderType = .noBorder
@@ -177,8 +182,8 @@ final class EvolutionPanelView: NSView {
             height: max(40, cursor - 16)
         )
 
-        relayout(rows: fixedRows, in: fixedDoc, scroll: fixedScroll)
-        relayout(rows: parsedRows, in: parsedDoc, scroll: parsedScroll)
+        relayoutChips()
+        relayoutParsedRows()
         layoutTipOverlay()
         addSubview(sectionDivider, positioned: .above, relativeTo: nil)
         addSubview(tipOverlay, positioned: .above, relativeTo: nil)
@@ -189,13 +194,16 @@ final class EvolutionPanelView: NSView {
     private func sectionScrollHeights(bodyTop: CGFloat) -> (fixed: CGFloat, parsed: CGFloat) {
         let headerH = Self.sectionHeaderH
         let divH = Self.dividerH
-        let minS = Self.minScrollH
+        let minFixed = Self.minFixedScrollH
+        let minParsed = Self.minParsedScrollH
         let inner = max(0, bodyTop - headerH * 2 - divH)
+        // Prefer a compact chip strip; ratio still allows dragging taller for wrap.
+        let preferredCompact = Self.chipH + 12
         var fixed = floor(inner * Preferences.evolutionFixedSectionRatio)
-        fixed = min(max(fixed, minS), max(minS, inner - minS))
-        let parsed = max(minS, inner - fixed)
-        // Re-clamp fixed if parsed ate the min.
-        fixed = max(minS, inner - parsed)
+        fixed = max(fixed, preferredCompact)
+        fixed = min(max(fixed, minFixed), max(minFixed, inner - minParsed))
+        let parsed = max(minParsed, inner - fixed)
+        fixed = max(minFixed, inner - parsed)
         return (fixed, parsed)
     }
 
@@ -203,14 +211,13 @@ final class EvolutionPanelView: NSView {
         let bodyTop = bounds.height - Self.toolbarH
         let headerH = Self.sectionHeaderH
         let divH = Self.dividerH
-        let minS = Self.minScrollH
+        let minFixed = Self.minFixedScrollH
+        let minParsed = Self.minParsedScrollH
         let inner = max(0, bodyTop - headerH * 2 - divH)
-        guard inner > minS * 2 else { return }
+        guard inner > minFixed + minParsed else { return }
 
-        // Divider sits just below fixed scroll. Space above divider (excl. toolbar + fixed header)
-        // is the fixed scroll height.
         let fixedScrollH = bodyTop - headerH - yInPanel - divH / 2
-        let clamped = min(max(fixedScrollH, minS), inner - minS)
+        let clamped = min(max(fixedScrollH, minFixed), inner - minParsed)
         Preferences.evolutionFixedSectionRatio = clamped / inner
         needsLayout = true
         layoutSubtreeIfNeeded()
@@ -229,20 +236,8 @@ final class EvolutionPanelView: NSView {
         parseButton.sizeToFit()
         parseButton.isEnabled = state.projectID != nil
 
-        syncRows(
-            items: fixedItems,
-            ids: &lastFixedIDs,
-            rows: &fixedRows,
-            document: fixedDoc,
-            section: .fixed
-        )
-        syncRows(
-            items: parsedItems,
-            ids: &lastParsedIDs,
-            rows: &parsedRows,
-            document: parsedDoc,
-            section: .parsed
-        )
+        syncFixedChips(items: fixedItems)
+        syncParsedRows(items: parsedItems)
 
         let emptyParsed = parsedItems.isEmpty
         parsedEmpty.isHidden = !emptyParsed
@@ -253,45 +248,86 @@ final class EvolutionPanelView: NSView {
         needsLayout = true
     }
 
-    private enum Section { case fixed, parsed }
-
-    private func syncRows(
-        items: [EvolutionSuggestion],
-        ids: inout [String],
-        rows: inout [EvolutionRowView],
-        document: FlippedClipView,
-        section: Section
-    ) {
+    private func syncFixedChips(items: [EvolutionSuggestion]) {
         let newIDs = items.map(\.id)
-        if newIDs != ids {
-            document.subviews.forEach { $0.removeFromSuperview() }
-            rows.removeAll()
+        if newIDs != lastFixedIDs {
+            fixedDoc.subviews.forEach { $0.removeFromSuperview() }
+            fixedChips.removeAll()
+            for item in items {
+                let chip = EvolutionChipButton(frame: .zero)
+                chip.panel = self
+                chip.apply(item)
+                fixedDoc.addSubview(chip)
+                fixedChips.append(chip)
+            }
+            lastFixedIDs = newIDs
+        } else {
+            for (chip, item) in zip(fixedChips, items) {
+                chip.apply(item)
+            }
+        }
+    }
+
+    private func syncParsedRows(items: [EvolutionSuggestion]) {
+        let newIDs = items.map(\.id)
+        if newIDs != lastParsedIDs {
+            parsedDoc.subviews.forEach { $0.removeFromSuperview() }
+            parsedRows.removeAll()
             for item in items {
                 let row = EvolutionRowView(frame: .zero)
                 row.panel = self
                 row.apply(item)
-                document.addSubview(row)
-                rows.append(row)
+                parsedDoc.addSubview(row)
+                parsedRows.append(row)
             }
-            ids = newIDs
+            lastParsedIDs = newIDs
         } else {
-            for (row, item) in zip(rows, items) {
+            for (row, item) in zip(parsedRows, items) {
                 row.apply(item)
             }
         }
     }
 
-    private func relayout(rows: [EvolutionRowView], in document: FlippedClipView, scroll: NSScrollView) {
-        let width = max(scroll.contentSize.width, scroll.bounds.width, bounds.width)
+    /// Compact chips: wrap horizontally within width; overflow → vertical scroll in fixed strip.
+    private func relayoutChips() {
+        let viewportW = max(fixedScroll.bounds.width, bounds.width)
+        guard viewportW > 1 else { return }
+        let inset: CGFloat = 8
+        let chipH = Self.chipH
+        let gap = Self.chipGap
+        var x = inset
+        var y: CGFloat = 6
+        let maxX = viewportW - inset
+
+        for chip in fixedChips {
+            let w = chip.preferredWidth()
+            if x > inset, x + w > maxX {
+                x = inset
+                y += chipH + gap
+            }
+            chip.frame = NSRect(x: x, y: y, width: w, height: chipH)
+            x += w + gap
+        }
+        let contentH = y + chipH + 6
+        fixedDoc.frame = NSRect(
+            x: 0,
+            y: 0,
+            width: viewportW,
+            height: max(contentH, fixedScroll.bounds.height)
+        )
+    }
+
+    private func relayoutParsedRows() {
+        let width = max(parsedScroll.contentSize.width, parsedScroll.bounds.width, bounds.width)
         guard width > 1 else { return }
         let rowH: CGFloat = 36
         let gap: CGFloat = 2
         var y: CGFloat = 4
-        for row in rows {
+        for row in parsedRows {
             row.frame = NSRect(x: 8, y: y, width: max(0, width - 16), height: rowH)
             y += rowH + gap
         }
-        document.frame = NSRect(x: 0, y: 0, width: width, height: max(y + 4, scroll.bounds.height))
+        parsedDoc.frame = NSRect(x: 0, y: 0, width: width, height: max(y + 4, parsedScroll.bounds.height))
     }
 
     private func emptyParsedMessage(for status: EvolutionPanelStatus) -> String {
@@ -313,32 +349,46 @@ final class EvolutionPanelView: NSView {
 
     // MARK: - Tip
 
-    fileprivate func showTip(text: String, from row: EvolutionRowView, mouseInWindow: NSPoint) {
-        tipOwner = row
+    fileprivate func showTip(text: String, from owner: NSView, mouseInWindow: NSPoint) {
+        tipOwner = owner
         tipMouseInPanel = convert(mouseInWindow, from: nil)
         tipOverlay.setText(text)
         tipOverlay.isHidden = false
-        layoutTipOverlay()
+        // Measure once on show; keep size fixed while moving / hovering.
+        tipLockedSize = measureTipSize()
+        layoutTipOverlay(remeasure: false)
         addSubview(tipOverlay, positioned: .above, relativeTo: nil)
     }
 
     fileprivate func moveTip(mouseInWindow: NSPoint) {
         guard !tipOverlay.isHidden else { return }
         tipMouseInPanel = convert(mouseInWindow, from: nil)
-        layoutTipOverlay()
+        layoutTipOverlay(remeasure: false)
     }
 
-    fileprivate func hideTip(from row: EvolutionRowView? = nil) {
-        if let row, tipOwner != nil, tipOwner !== row { return }
+    fileprivate func hideTip(from owner: NSView? = nil) {
+        if let owner, tipOwner != nil, tipOwner !== owner { return }
         tipOwner = nil
         tipMouseInPanel = nil
+        tipLockedSize = .zero
         tipOverlay.isHidden = true
     }
 
-    private func layoutTipOverlay() {
+    /// Default panel height; shrink only for short content; scroll when taller.
+    private func measureTipSize() -> NSSize {
+        let tipW = min(bounds.width - 16, max(380, bounds.width * 0.72))
+        let defaultH = min(bounds.height - 16, max(280, bounds.height * 0.55))
+        let tipH = tipOverlay.heightFitting(width: tipW, defaultHeight: defaultH, minHeight: 96)
+        return NSSize(width: tipW, height: tipH)
+    }
+
+    private func layoutTipOverlay(remeasure: Bool = false) {
         guard !tipOverlay.isHidden else { return }
-        let tipW = min(340, max(200, bounds.width * 0.55))
-        let tipH = tipOverlay.preferredHeight(forWidth: tipW)
+        if remeasure || tipLockedSize.width < 1 || tipLockedSize.height < 1 {
+            tipLockedSize = measureTipSize()
+        }
+        let tipW = tipLockedSize.width
+        let tipH = tipLockedSize.height
         let mouse = tipMouseInPanel ?? NSPoint(x: bounds.midX, y: bounds.midY)
         var x = mouse.x + 16
         var y = mouse.y - tipH - 12
@@ -376,6 +426,7 @@ final class EvolutionPanelView: NSView {
 private final class EvolutionTipOverlay: NSView {
     private let scroll = NSScrollView()
     private let textView = NSTextView()
+    private var contentHeight: CGFloat = 80
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -388,16 +439,19 @@ private final class EvolutionTipOverlay: NSView {
         textView.isEditable = false
         textView.isSelectable = false
         textView.drawsBackground = false
-        textView.font = Theme.bodyFont(size: 12)
+        textView.font = Theme.bodyFont(size: 13)
         textView.textColor = Theme.primaryText
-        textView.textContainerInset = NSSize(width: 10, height: 8)
+        textView.textContainerInset = NSSize(width: 14, height: 12)
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
         textView.textContainer?.widthTracksTextView = true
+        textView.textContainer?.lineFragmentPadding = 0
 
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = false
         scroll.autohidesScrollers = true
+        scroll.scrollerStyle = .overlay
         scroll.borderType = .noBorder
         scroll.documentView = textView
         addSubview(scroll)
@@ -416,8 +470,12 @@ private final class EvolutionTipOverlay: NSView {
         if let lm = textView.layoutManager, let tc = textView.textContainer {
             lm.ensureLayout(for: tc)
             let used = lm.usedRect(for: tc)
-            textView.frame = NSRect(x: 0, y: 0, width: w, height: max(bounds.height, used.height + 20))
+            let inset = textView.textContainerInset
+            contentHeight = ceil(used.height + inset.height * 2 + 4)
+            // Document taller than viewport → vertical scroller; never resize the tip panel here.
+            textView.frame = NSRect(x: 0, y: 0, width: w, height: max(contentHeight, bounds.height))
         }
+        scroll.hasVerticalScroller = contentHeight > bounds.height + 1
     }
 
     func setText(_ text: String) {
@@ -425,17 +483,170 @@ private final class EvolutionTipOverlay: NSView {
         needsLayout = true
     }
 
-    func preferredHeight(forWidth width: CGFloat) -> CGFloat {
-        textView.textContainer?.containerSize = NSSize(width: max(1, width - 8), height: .greatestFiniteMagnitude)
+    /// Prefer a fixed `defaultHeight`. Shrink only when content is shorter; never grow past default.
+    func heightFitting(width: CGFloat, defaultHeight: CGFloat, minHeight: CGFloat) -> CGFloat {
+        let w = max(1, width - 8)
+        textView.textContainer?.containerSize = NSSize(width: w, height: .greatestFiniteMagnitude)
+        textView.frame = NSRect(x: 0, y: 0, width: w, height: 10_000)
         if let lm = textView.layoutManager, let tc = textView.textContainer {
             lm.ensureLayout(for: tc)
-            return min(200, max(56, lm.usedRect(for: tc).height + 24))
+            let used = lm.usedRect(for: tc)
+            let inset = textView.textContainerInset
+            contentHeight = ceil(used.height + inset.height * 2 + 4)
+            if contentHeight <= defaultHeight {
+                return max(minHeight, contentHeight)
+            }
+            return defaultHeight
         }
-        return 100
+        return defaultHeight
     }
 }
 
-// MARK: - Row
+// MARK: - Compact chip (fixed asks)
+
+private final class EvolutionChipButton: NSView {
+    weak var panel: EvolutionPanelView?
+
+    private var suggestion: EvolutionSuggestion?
+    private var titleText = ""
+    private var titleColor: NSColor = Theme.primaryText
+    private var tipText = ""
+    private var trackingArea: NSTrackingArea?
+    private var showTipWork: DispatchWorkItem?
+    private var isHovering = false
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.cornerRadius = 13
+        layer?.backgroundColor = Theme.background.cgColor
+        layer?.borderWidth = 1
+        layer?.borderColor = Theme.divider.cgColor
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var mouseDownCanMoveWindow: Bool { false }
+    override var isFlipped: Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard !isHidden, alphaValue > 0.01, frame.contains(point) else { return nil }
+        return self
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea { removeTrackingArea(trackingArea) }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        // Draw title truly centered H+V (no NSTextField cell padding).
+        let font = Theme.monoFont(size: 11)
+        let style = NSMutableParagraphStyle()
+        style.alignment = .center
+        style.lineBreakMode = .byClipping
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: titleColor,
+            .paragraphStyle: style,
+        ]
+        let opts: NSString.DrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
+        let textSize = (titleText as NSString).boundingRect(
+            with: NSSize(width: bounds.width, height: .greatestFiniteMagnitude),
+            options: opts,
+            attributes: attrs
+        ).size
+        let h = ceil(textSize.height)
+        let y = ((bounds.height - h) / 2).rounded(.toNearestOrAwayFromZero)
+        (titleText as NSString).draw(
+            with: NSRect(x: 0, y: y, width: bounds.width, height: h),
+            options: opts,
+            attributes: attrs
+        )
+    }
+
+    func preferredWidth() -> CGFloat {
+        let font = Theme.monoFont(size: 11)
+        let size = (titleText as NSString).size(withAttributes: [.font: font])
+        return min(EvolutionPanelView.chipMaxW, max(52, ceil(size.width) + 24))
+    }
+
+    func apply(_ item: EvolutionSuggestion) {
+        suggestion = item
+        titleText = item.title
+        titleColor = kindColor(item.kind)
+        tipText = [
+            "【\(item.kind.label)】\(item.title)",
+            item.rationale.isEmpty ? nil : "依据：\(item.rationale)",
+            "来源：固定提问",
+            "",
+            item.prompt,
+        ].compactMap { $0 }.joined(separator: "\n")
+        needsDisplay = true
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovering = true
+        layer?.backgroundColor = Theme.divider.withAlphaComponent(0.55).cgColor
+        scheduleTip(at: event.locationInWindow)
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        guard isHovering else { return }
+        panel?.moveTip(mouseInWindow: event.locationInWindow)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovering = false
+        layer?.backgroundColor = Theme.background.cgColor
+        showTipWork?.cancel()
+        showTipWork = nil
+        panel?.hideTip(from: self)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let suggestion else { return }
+        showTipWork?.cancel()
+        showTipWork = nil
+        let item = suggestion
+        panel?.selectSuggestion(item)
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .pointingHand)
+    }
+
+    private func kindColor(_ kind: EvolutionKind) -> NSColor {
+        switch kind {
+        case .complete: return Theme.stale
+        case .verify: return Theme.idle
+        case .harden: return Theme.busy
+        case .related: return Theme.primaryText
+        case .explore: return Theme.secondaryText
+        }
+    }
+
+    private func scheduleTip(at mouseInWindow: NSPoint) {
+        showTipWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.isHovering else { return }
+            self.panel?.showTip(text: self.tipText, from: self, mouseInWindow: mouseInWindow)
+        }
+        showTipWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: work)
+    }
+}
+
+// MARK: - Parsed row
 
 private final class EvolutionRowView: NSView {
     weak var panel: EvolutionPanelView?
