@@ -18,6 +18,8 @@ enum MCConfig {
     static let promptAbbrevLimit = 48
     static let answerAbbrevLimit = 64
     static let tooltipMaxChars = 1800
+    /// Max time to wait for Skill JSON after sending an evolution meta-prompt.
+    static let evolutionWaitTimeout: TimeInterval = 10 * 60
 
     static var projectsRoot: URL {
         FileManager.default.homeDirectoryForCurrentUser

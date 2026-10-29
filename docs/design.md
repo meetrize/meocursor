@@ -35,9 +35,9 @@ Cursor SDK 只覆盖「自己程序拉起的 Agent」，管不到 IDE UI 里的 
 ### 1.3 非目标（一期明确不做）
 
 - 官方级精确状态机（`token streaming` 精确到毫秒）  
-- 读取 / 展示对话全文（隐私与体积；可后续「点开看摘要」）  
+- 完整对话回放 UI（Feed 仅摘要 + tooltip；自进化区另见 [`evolution-plan.md`](./evolution-plan.md)）  
 - 窗口截图 OCR / 遮挡窗口读字  
-- 控制 Cursor（取消对话、发 prompt）  
+- 深度控制 Cursor（取消对话等）；**有限控制**：粘贴发送提示词 + 自进化元提示词  
 - Cloud Agent / cursor-agent worker 深度监控（可显示计数，不作为主状态源）  
 - 多机 / 远程汇总  
 - 可编辑门户栅格（Grafana 式拖拽）——一期用固定大屏布局  

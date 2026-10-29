@@ -117,6 +117,35 @@ enum TranscriptPreviewReader {
         collapseWhitespace(raw)
     }
 
+    /// Last assistant message with newlines preserved (for JSON / evolution parse).
+    /// Feed previews still use collapsed `preview(...)` for UI density.
+    static func lastAssistantRaw(url: URL) -> String {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return "" }
+        defer { try? handle.close() }
+        let size: UInt64
+        do { size = try handle.seekToEnd() } catch { return "" }
+        guard size > 0 else { return "" }
+        let readCount = min(UInt64(MCConfig.previewReadBytes), size)
+        do { try handle.seek(toOffset: size - readCount) } catch { return "" }
+        let data = handle.readData(ofLength: Int(readCount))
+        guard let text = String(data: data, encoding: .utf8) else { return "" }
+
+        var lastAnswer: String?
+        for line in text.split(whereSeparator: \.isNewline) {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard trimmed.hasPrefix("{"), trimmed.hasSuffix("}"), let obj = parseObject(trimmed) else {
+                continue
+            }
+            if obj["type"] as? String == "turn_ended" { continue }
+            guard let role = obj["role"] as? String, role == "assistant" else { continue }
+            let texts = textParts(from: obj)
+            guard !texts.isEmpty else { continue }
+            let joined = texts.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !joined.isEmpty { lastAnswer = joined }
+        }
+        return lastAnswer ?? ""
+    }
+
     private static func collapseWhitespace(_ raw: String) -> String {
         let parts = raw
             .replacingOccurrences(of: "\r", with: "\n")

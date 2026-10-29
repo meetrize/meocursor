@@ -13,6 +13,8 @@
 | [`docs/design.md`](docs/design.md) | 产品 / 技术 / 数据源 / UI 方案 |
 | [`docs/phase1-plan.md`](docs/phase1-plan.md) | 一期拆分与验收 |
 | [`docs/signals.md`](docs/signals.md) | Cursor 信号实测备忘 |
+| [`docs/evolution-plan.md`](docs/evolution-plan.md) | AI 自进化区方案（P0/P1） |
+| [`.cursor/skills/ai-self-evolve/`](.cursor/skills/ai-self-evolve/) | 自进化 Skill（可迭代） |
 
 ## 构建 / 安装 / 运行
 
@@ -53,7 +55,8 @@ INSTALL_DIR="$HOME/Applications" ./Scripts/install.sh
 | 启动 | 打开 Portal，立即扫描，之后每 1s 刷新 |
 | 点击项目卡 | 切换到对应 Cursor IDE 窗口，并用 ⌘L 聚焦 AI 输入框（跨项目最稳；偶发 @zsh 引用芯片可手动删）；过滤 Feed（再点取消） |
 | 项目布局 | 标题旁切换 **列表 / 卡片 / 图标 / 看板**；右侧可选 **舒适 / 标准 / 紧凑** 密度；偏好会记住。卡片与图标按栏宽自适应列数；看板按忙碌/刚停/空闲分列（左栏过窄时降级为分组列表） |
-| 底部提示词 | 先点左侧项目，在「最近活动」下方输入框写提示词；Return / ⌘Return /「发送」→ 切到该项目 Cursor 窗口，粘贴到 AI 输入框并回车发送（需辅助功能权限） |
+| AI 自进化区 | 「最近活动」与输入框之间：本地启发下一步提示词；悬停全文、点击填入；「点选即发」/「刷新直发」。发送进化元提示词后自动等待 `turn_ended` 并解析 JSON；也可手动「解析回答」或「取消等待」（见 `docs/evolution-plan.md`） |
+| 底部提示词 | 先点左侧项目，在自进化区下方输入框写提示词；Return / ⌘Return /「发送」→ 切到该项目 Cursor 窗口，粘贴到 AI 输入框并回车发送（需辅助功能权限） |
 | 清除过滤 | Activity 标题旁「清除过滤」 |
 | 悬停会话行 | 完整提示词 / AI 回答（tooltip） |
 | 点击会话行 | Finder 定位对应 `.jsonl` |

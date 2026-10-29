@@ -82,11 +82,45 @@ enum Preferences {
         set { defaults.set(newValue.rawValue, forKey: Keys.wallDensity) }
     }
 
+    /// Clicking an evolution suggestion also sends it to Cursor.
+    static var evolutionAutoSend: Bool {
+        get { defaults.bool(forKey: Keys.evolutionAutoSend) }
+        set { defaults.set(newValue, forKey: Keys.evolutionAutoSend) }
+    }
+
+    /// 「刷新」时是否自动发送元提示词（默认否，仅填入）。
+    static var evolutionRefreshAutoSend: Bool {
+        get { defaults.bool(forKey: Keys.evolutionRefreshAutoSend) }
+        set { defaults.set(newValue, forKey: Keys.evolutionRefreshAutoSend) }
+    }
+
+    /// Height of the AI self-evolution panel (points).
+    static var evolutionPanelHeight: CGFloat {
+        get {
+            let v = defaults.double(forKey: Keys.evolutionPanelHeight)
+            return v >= 80 && v <= 480 ? CGFloat(v) : 160
+        }
+        set { defaults.set(Double(min(max(newValue, 80), 480)), forKey: Keys.evolutionPanelHeight) }
+    }
+
+    /// Height of the bottom prompt composer (points).
+    static var composerPanelHeight: CGFloat {
+        get {
+            let v = defaults.double(forKey: Keys.composerPanelHeight)
+            return v >= 72 && v <= 360 ? CGFloat(v) : 96
+        }
+        set { defaults.set(Double(min(max(newValue, 72), 360)), forKey: Keys.composerPanelHeight) }
+    }
+
     private enum Keys {
         static let showClosed = "meocursor.showClosedProjectSessions"
         static let projectsRatio = "meocursor.projectsColumnRatio"
         static let focusAIInput = "meocursor.focusAIInputAfterSwitch"
         static let wallLayout = "meocursor.projectWallLayout"
         static let wallDensity = "meocursor.projectWallDensity"
+        static let evolutionAutoSend = "meocursor.evolutionAutoSend"
+        static let evolutionRefreshAutoSend = "meocursor.evolutionRefreshAutoSend"
+        static let evolutionPanelHeight = "meocursor.evolutionPanelHeight"
+        static let composerPanelHeight = "meocursor.composerPanelHeight"
     }
 }

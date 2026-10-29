@@ -6,10 +6,10 @@ final class PromptComposerView: NSView, NSTextViewDelegate {
 
     private let topLine = HairlineView()
     private let targetLabel = NSTextField(labelWithString: "")
-    private let hintLabel = NSTextField(labelWithString: "Return 发送 · Shift+Return 换行")
+    private let hintLabel = NSTextField(labelWithString: "Return 发送 · Shift+Return 换行 · ⌘C/X/V 编辑")
     private let sendButton = NSButton(title: "发送", target: nil, action: nil)
     private let scroll = NSScrollView()
-    private let textView = NSTextView()
+    private let textView = ComposerTextView()
     private var targetProjectID: String?
 
     override init(frame frameRect: NSRect) {
@@ -35,16 +35,22 @@ final class PromptComposerView: NSView, NSTextViewDelegate {
         textView.backgroundColor = Theme.background
         textView.insertionPointColor = Theme.primaryText
         textView.isRichText = false
+        textView.importsGraphics = false
         textView.allowsUndo = true
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.isAutomaticTextReplacementEnabled = false
+        textView.isAutomaticSpellingCorrectionEnabled = false
+        textView.usesFindBar = true
         textView.textContainerInset = NSSize(width: 6, height: 6)
         textView.isHorizontallyResizable = false
         textView.isVerticallyResizable = true
         textView.autoresizingMask = [.width]
         textView.textContainer?.widthTracksTextView = true
         textView.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
+        textView.onSubmitRequest = { [weak self] in
+            self?.submitIfPossible()
+        }
 
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = false
@@ -64,6 +70,7 @@ final class PromptComposerView: NSView, NSTextViewDelegate {
         sendButton.font = Theme.monoFont(size: 11)
         sendButton.target = self
         sendButton.action = #selector(sendTapped)
+        // Prefer ⌘↩ via text view; avoid claiming bare Return on the button.
         sendButton.keyEquivalent = "\r"
         sendButton.keyEquivalentModifierMask = [.command]
         addSubview(sendButton)
@@ -80,8 +87,8 @@ final class PromptComposerView: NSView, NSTextViewDelegate {
         super.layout()
         topLine.frame = NSRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1)
         let inset: CGFloat = 12
-        targetLabel.frame = NSRect(x: inset, y: bounds.height - 22, width: max(0, bounds.width - 200), height: 16)
-        hintLabel.frame = NSRect(x: bounds.width - 180, y: bounds.height - 22, width: 168, height: 16)
+        targetLabel.frame = NSRect(x: inset, y: bounds.height - 22, width: max(0, bounds.width - 260), height: 16)
+        hintLabel.frame = NSRect(x: bounds.width - 280, y: bounds.height - 22, width: 268, height: 16)
 
         sendButton.sizeToFit()
         let btnW = max(56, sendButton.frame.width + 8)
@@ -125,6 +132,20 @@ final class PromptComposerView: NSView, NSTextViewDelegate {
 
     func clearText() {
         textView.string = ""
+        textView.undoManager?.removeAllActions(withTarget: textView.textStorage as Any)
+    }
+
+    /// Replace composer text (e.g. from evolution suggestion). Does not submit.
+    func setText(_ text: String) {
+        textView.string = text
+        textView.scrollToEndOfDocument(nil)
+        window?.makeFirstResponder(textView)
+    }
+
+    /// Fill text and submit if non-empty and a target project is selected.
+    func fillAndSubmit(_ text: String) {
+        setText(text)
+        submitIfPossible()
     }
 
     // MARK: - Actions
@@ -141,17 +162,50 @@ final class PromptComposerView: NSView, NSTextViewDelegate {
         clearText()
     }
 
-    // Return = send, Shift+Return = newline
+    // Return = send, Shift+Return = newline; let ⌘C / ⌘X / ⌘V / ⌘Z fall through.
     func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         if commandSelector == #selector(NSResponder.insertNewline(_:)) {
-            let shift = NSApp.currentEvent?.modifierFlags.contains(.shift) == true
-            if shift {
+            let flags = NSApp.currentEvent?.modifierFlags ?? []
+            if flags.contains(.shift) {
                 textView.insertNewlineIgnoringFieldEditor(nil)
+                return true
+            }
+            if flags.contains(.command) {
+                // ⌘Return also sends (menu/button may also fire).
+                submitIfPossible()
                 return true
             }
             submitIfPossible()
             return true
         }
         return false
+    }
+}
+
+/// NSTextView that forwards standard edit key equivalents through the responder chain / menu.
+private final class ComposerTextView: NSTextView {
+    var onSubmitRequest: (() -> Void)?
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        // Ensure ⌘C / ⌘X / ⌘V / ⌘A / ⌘Z reach Edit menu / text system even if
+        // other controls registered overlapping equivalents.
+        if event.type == .keyDown, event.modifierFlags.contains(.command) {
+            let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
+            switch chars {
+            case "c", "x", "v", "a", "z":
+                if NSApp.mainMenu?.performKeyEquivalent(with: event) == true {
+                    return true
+                }
+            case "\r", "\n":
+                // ⌘Return → send
+                if event.modifierFlags.contains(.command) {
+                    onSubmitRequest?()
+                    return true
+                }
+            default:
+                break
+            }
+        }
+        return super.performKeyEquivalent(with: event)
     }
 }

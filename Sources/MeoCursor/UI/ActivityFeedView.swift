@@ -7,6 +7,7 @@ final class ActivityFeedView: NSView {
     var onSubmitPrompt: ((String) -> Void)?
 
     let composer = PromptComposerView(frame: .zero)
+    let evolution = EvolutionPanelView(frame: .zero)
 
     private let titleLabel = NSTextField(labelWithString: "最近活动")
     private let filterLabel = NSTextField(labelWithString: "")
@@ -18,8 +19,20 @@ final class ActivityFeedView: NSView {
     private var rows: [TranscriptSession] = []
     private var lastIDs: [String] = []
     private var promptTargetID: String?
+    private var lastSnapshot: PortalSnapshot?
+    private var metaFilled = false
+    private var parseError: String?
 
-    private static let composerHeight: CGFloat = 96
+    private let composerDivider = HorizontalSplitDivider()
+    private let evolutionDivider = HorizontalSplitDivider()
+
+    private static let dividerHit: CGFloat = 8
+    private static let headerH: CGFloat = 36
+    private static let minFeedH: CGFloat = 80
+    private static let minComposerH: CGFloat = 72
+    private static let maxComposerH: CGFloat = 360
+    private static let minEvolutionH: CGFloat = 80
+    private static let maxEvolutionH: CGFloat = 480
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -58,10 +71,27 @@ final class ActivityFeedView: NSView {
         emptyLabel.isHidden = true
         addSubview(emptyLabel)
 
+        evolution.onRefresh = { [weak self] in self?.handleEvolutionRefresh() }
+        evolution.onParse = { [weak self] in self?.handleEvolutionParse() }
+        evolution.onCancelWait = { [weak self] in self?.handleEvolutionCancelWait() }
+        evolution.onSelectSuggestion = { [weak self] item in self?.handleEvolutionSelect(item) }
+        addSubview(evolution)
+
         composer.onSubmit = { [weak self] text in
+            self?.noteComposerSubmitted(text)
             self?.onSubmitPrompt?(text)
         }
         addSubview(composer)
+
+        // Between composer (bottom) and evolution.
+        composerDivider.onDrag = { [weak self] y in self?.handleComposerDividerDrag(y) }
+        composerDivider.onDragEnded = { [weak self] in self?.endSplitDrag() }
+        addSubview(composerDivider)
+
+        // Between evolution and activity feed.
+        evolutionDivider.onDrag = { [weak self] y in self?.handleEvolutionDividerDrag(y) }
+        evolutionDivider.onDragEnded = { [weak self] in self?.endSplitDrag() }
+        addSubview(evolutionDivider)
     }
 
     @available(*, unavailable)
@@ -69,8 +99,21 @@ final class ActivityFeedView: NSView {
 
     override func layout() {
         super.layout()
-        let composerH = Self.composerHeight
+        let sizes = clampedPanelHeights()
+        let composerH = sizes.composer
+        let evolutionH = sizes.evolution
+        let div = Self.dividerHit
+
         composer.frame = NSRect(x: 0, y: 0, width: bounds.width, height: composerH)
+        composerDivider.frame = NSRect(x: 0, y: composerH - div / 2, width: bounds.width, height: div)
+
+        evolution.frame = NSRect(x: 0, y: composerH, width: bounds.width, height: evolutionH)
+        evolutionDivider.frame = NSRect(
+            x: 0,
+            y: composerH + evolutionH - div / 2,
+            width: bounds.width,
+            height: div
+        )
 
         titleLabel.frame = NSRect(x: 16, y: bounds.height - 28, width: 140, height: 20)
         clearFilterButton.sizeToFit()
@@ -87,18 +130,68 @@ final class ActivityFeedView: NSView {
             width: max(0, bounds.width - 180 - (clearFilterButton.isHidden ? 0 : btnW + 8)),
             height: 20
         )
-        let scrollH = max(0, bounds.height - 36 - composerH)
-        scroll.frame = NSRect(x: 0, y: composerH, width: bounds.width, height: scrollH)
+        let bottomStack = composerH + evolutionH
+        let scrollH = max(0, bounds.height - Self.headerH - bottomStack)
+        scroll.frame = NSRect(x: 0, y: bottomStack, width: bounds.width, height: scrollH)
         emptyLabel.frame = NSRect(
             x: 24,
-            y: composerH + 40,
+            y: bottomStack + 40,
             width: max(0, bounds.width - 48),
             height: max(0, scrollH - 80)
         )
+        // Keep dividers above panels for hit-testing.
+        addSubview(composerDivider, positioned: .above, relativeTo: nil)
+        addSubview(evolutionDivider, positioned: .above, relativeTo: nil)
         relayoutRows()
     }
 
+    // MARK: - Vertical split
+
+    private func clampedPanelHeights() -> (composer: CGFloat, evolution: CGFloat) {
+        var composerH = Preferences.composerPanelHeight
+        var evolutionH = Preferences.evolutionPanelHeight
+        let available = max(0, bounds.height - Self.headerH - Self.minFeedH)
+        if composerH + evolutionH > available, available > 0 {
+            let scale = available / (composerH + evolutionH)
+            composerH = max(Self.minComposerH, floor(composerH * scale))
+            evolutionH = max(Self.minEvolutionH, available - composerH)
+        }
+        return (composerH, evolutionH)
+    }
+
+    private func handleComposerDividerDrag(_ yInFeed: CGFloat) {
+        let sizes = clampedPanelHeights()
+        let maxComposer = min(
+            Self.maxComposerH,
+            max(Self.minComposerH, bounds.height - Self.headerH - Self.minFeedH - sizes.evolution)
+        )
+        let next = min(max(yInFeed, Self.minComposerH), maxComposer)
+        Preferences.composerPanelHeight = next
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+        window?.invalidateCursorRects(for: composerDivider)
+    }
+
+    private func handleEvolutionDividerDrag(_ yInFeed: CGFloat) {
+        let composerH = Preferences.composerPanelHeight
+        let maxTop = bounds.height - Self.headerH - Self.minFeedH
+        let rawEvolution = yInFeed - composerH
+        let maxEvolution = min(Self.maxEvolutionH, max(Self.minEvolutionH, maxTop - composerH))
+        let next = min(max(rawEvolution, Self.minEvolutionH), maxEvolution)
+        Preferences.evolutionPanelHeight = next
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+        window?.invalidateCursorRects(for: evolutionDivider)
+    }
+
+    private func endSplitDrag() {
+        let sizes = clampedPanelHeights()
+        Preferences.composerPanelHeight = sizes.composer
+        Preferences.evolutionPanelHeight = sizes.evolution
+    }
+
     func apply(_ snapshot: PortalSnapshot) {
+        lastSnapshot = snapshot
         rows = snapshot.feed
         let hasFilter = snapshot.filteredProjectID != nil
         filterLabel.stringValue = snapshot.filteredProjectID.map { "筛选：\($0)" } ?? ""
@@ -108,6 +201,32 @@ final class ActivityFeedView: NSView {
         if target != promptTargetID {
             promptTargetID = target
             composer.updateTarget(target)
+            metaFilled = false
+            // Keep wait if same wait project; cancel if target changed away from wait.
+            if let wait = EvolutionStore.currentWait(), wait.projectID != target {
+                EvolutionStore.clearWait()
+            }
+            parseError = nil
+        }
+
+        processEvolutionWait(snapshot)
+        refreshEvolutionPanel()
+
+        // Soft auto-parse (idle, not already waiting): skill-shaped answer with no cache.
+        if EvolutionStore.currentWait() == nil,
+           let target,
+           EvolutionStore.skillSuggestions(for: target) == nil,
+           let ctx = EvolutionContextBuilder.build(snapshot: snapshot),
+           ctx.turnStatus != .streaming {
+            let raw = EvolutionPresenter.rawAnswerText(snapshot: snapshot, context: ctx)
+            if EvolutionPromptFactory.looksLikeEvolutionAnswer(raw) {
+                let parsed = EvolutionResultParser.parse(raw)
+                if !parsed.suggestions.isEmpty {
+                    EvolutionStore.setSkillSuggestions(parsed.suggestions, for: target)
+                    parseError = nil
+                    refreshEvolutionPanel()
+                }
+            }
         }
 
         if rows.isEmpty {
@@ -136,6 +255,92 @@ final class ActivityFeedView: NSView {
 
     @objc private func clearFilterTapped() {
         onClearFilter?()
+    }
+
+    // MARK: - Evolution
+
+    private func refreshEvolutionPanel() {
+        guard let snapshot = lastSnapshot else {
+            evolution.apply(state: .empty)
+            return
+        }
+        let state = EvolutionPresenter.state(
+            from: snapshot,
+            metaFilled: metaFilled,
+            parseError: parseError
+        )
+        evolution.apply(state: state)
+    }
+
+    private func handleEvolutionRefresh() {
+        guard let snapshot = lastSnapshot,
+              let context = EvolutionContextBuilder.build(snapshot: snapshot) else { return }
+        let meta = EvolutionPromptFactory.metaPrompt(from: context)
+        parseError = nil
+        metaFilled = true
+        EvolutionStore.clearSkillSuggestions(for: context.projectID)
+        EvolutionStore.clearWait()
+
+        if Preferences.evolutionRefreshAutoSend {
+            // fillAndSubmit → composer.onSubmit → noteComposerSubmitted arms the wait.
+            composer.fillAndSubmit(meta)
+        } else {
+            composer.setText(meta)
+        }
+        refreshEvolutionPanel()
+    }
+
+    private func handleEvolutionParse() {
+        guard let snapshot = lastSnapshot else { return }
+        metaFilled = false
+        EvolutionStore.clearWait()
+        let (state, err) = EvolutionPresenter.parseLatestAnswer(snapshot: snapshot)
+        parseError = err
+        evolution.apply(state: state)
+    }
+
+    private func handleEvolutionCancelWait() {
+        EvolutionStore.clearWait()
+        metaFilled = false
+        parseError = nil
+        refreshEvolutionPanel()
+    }
+
+    private func handleEvolutionSelect(_ item: EvolutionSuggestion) {
+        // Selecting a next-step prompt is not a meta refresh — don't arm wait.
+        if Preferences.evolutionAutoSend {
+            composer.fillAndSubmit(item.prompt)
+        } else {
+            composer.setText(item.prompt)
+        }
+    }
+
+    /// When user (or refresh直发) submits a meta-prompt, arm P2 wait-for-turn.
+    private func noteComposerSubmitted(_ text: String) {
+        guard EvolutionPromptFactory.looksLikeMetaPrompt(text) else { return }
+        guard let snapshot = lastSnapshot,
+              let context = EvolutionContextBuilder.build(snapshot: snapshot) else { return }
+        metaFilled = false
+        parseError = nil
+        EvolutionStore.clearSkillSuggestions(for: context.projectID)
+        EvolutionStore.beginWait(from: snapshot, context: context)
+        refreshEvolutionPanel()
+    }
+
+    private func processEvolutionWait(_ snapshot: PortalSnapshot) {
+        switch EvolutionPresenter.tickWait(snapshot: snapshot) {
+        case .idle, .stillWaiting:
+            break
+        case .parsed:
+            metaFilled = false
+            parseError = nil
+        case .failed(let msg):
+            metaFilled = false
+            parseError = msg
+        case .timedOut:
+            metaFilled = false
+            parseError = "等待超时（\(Int(MCConfig.evolutionWaitTimeout / 60)) 分钟），可点「解析回答」或重新刷新"
+        }
     }
 
     private func rebuildRows() {
