@@ -98,9 +98,9 @@ enum Preferences {
     static var evolutionPanelHeight: CGFloat {
         get {
             let v = defaults.double(forKey: Keys.evolutionPanelHeight)
-            return v >= 80 && v <= 480 ? CGFloat(v) : 160
+            return v >= 120 && v <= 520 ? CGFloat(v) : 220
         }
-        set { defaults.set(Double(min(max(newValue, 80), 480)), forKey: Keys.evolutionPanelHeight) }
+        set { defaults.set(Double(min(max(newValue, 120), 520)), forKey: Keys.evolutionPanelHeight) }
     }
 
     /// Height of the bottom prompt composer (points).

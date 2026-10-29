@@ -40,10 +40,21 @@ enum EvolutionPromptFactory {
         return false
     }
 
-    /// User message that asked the Agent to run the self-evolve skill.
+    /// User message that asked the Agent to run the self-evolve skill / fixed ask.
     static func looksLikeMetaPrompt(_ text: String) -> Bool {
-        let t = text.lowercased()
-        return t.contains(skillName) || t.contains("evolutioncontext")
+        EvolutionFixedPrompts.looksLikeFixedPrompt(text)
+    }
+
+    /// Soft signal that an assistant reply is list/JSON shaped for evolution.
+    static func looksLikeListOrJSONAnswer(_ text: String) -> Bool {
+        if looksLikeEvolutionAnswer(text) { return true }
+        let lines = text.split(whereSeparator: \.isNewline).prefix(40)
+        var n = 0
+        for line in lines {
+            let t = line.trimmingCharacters(in: .whitespaces)
+            if t.range(of: #"^\d+[\.、\)]\s+"#, options: .regularExpression) != nil { n += 1 }
+        }
+        return n >= 2
     }
 
     static func answerFingerprint(_ text: String) -> String {

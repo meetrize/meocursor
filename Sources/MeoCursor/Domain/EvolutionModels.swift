@@ -24,12 +24,13 @@ struct EvolutionSuggestion: Identifiable, Equatable {
     var title: String
     var prompt: String
     var rationale: String
-    /// Heuristic (local) vs parsed from Agent (skill).
     var source: Source
 
     enum Source: String, Equatable {
-        case heuristic
+        case fixed
+        case parsed
         case skill
+        case heuristic
         case demo
     }
 }
@@ -66,13 +67,17 @@ struct EvolutionWait: Equatable {
 struct EvolutionState: Equatable {
     var projectID: String?
     var status: EvolutionPanelStatus
-    var suggestions: [EvolutionSuggestion]
+    /// Always-on catalog: ask Cursor how to evolve the project.
+    var fixedPrompts: [EvolutionSuggestion]
+    /// Split from the latest Cursor answer after a fixed / skill ask.
+    var parsedSuggestions: [EvolutionSuggestion]
     var statusDetail: String
 
     static let empty = EvolutionState(
         projectID: nil,
         status: .needProject,
-        suggestions: [],
+        fixedPrompts: [],
+        parsedSuggestions: [],
         statusDetail: "先在左侧点选一个项目"
     )
 }

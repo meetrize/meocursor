@@ -71,7 +71,6 @@ final class ActivityFeedView: NSView {
         emptyLabel.isHidden = true
         addSubview(emptyLabel)
 
-        evolution.onRefresh = { [weak self] in self?.handleEvolutionRefresh() }
         evolution.onParse = { [weak self] in self?.handleEvolutionParse() }
         evolution.onCancelWait = { [weak self] in self?.handleEvolutionCancelWait() }
         evolution.onSelectSuggestion = { [weak self] item in self?.handleEvolutionSelect(item) }
@@ -220,17 +219,18 @@ final class ActivityFeedView: NSView {
         processEvolutionWait(snapshot)
         refreshEvolutionPanel()
 
-        // Soft auto-parse (idle, not already waiting): skill-shaped answer with no cache.
+        // Soft auto-parse when latest answer looks list/JSON shaped and we have no cache.
         if EvolutionStore.currentWait() == nil,
            let target,
-           EvolutionStore.skillSuggestions(for: target) == nil,
+           EvolutionStore.parsedSuggestions(for: target) == nil,
            let ctx = EvolutionContextBuilder.build(snapshot: snapshot),
            ctx.turnStatus != .streaming {
             let raw = EvolutionPresenter.rawAnswerText(snapshot: snapshot, context: ctx)
-            if EvolutionPromptFactory.looksLikeEvolutionAnswer(raw) {
-                let parsed = EvolutionResultParser.parse(raw)
+            if EvolutionFixedPrompts.looksLikeFixedPrompt(ctx.lastPrompt)
+                || EvolutionPromptFactory.looksLikeListOrJSONAnswer(raw) {
+                let parsed = EvolutionAnswerSplitter.split(raw)
                 if !parsed.suggestions.isEmpty {
-                    EvolutionStore.setSkillSuggestions(parsed.suggestions, for: target)
+                    EvolutionStore.setParsedSuggestions(parsed.suggestions, for: target)
                     parseError = nil
                     refreshEvolutionPanel()
                 }
@@ -280,24 +280,6 @@ final class ActivityFeedView: NSView {
         evolution.apply(state: state)
     }
 
-    private func handleEvolutionRefresh() {
-        guard let snapshot = lastSnapshot,
-              let context = EvolutionContextBuilder.build(snapshot: snapshot) else { return }
-        let meta = EvolutionPromptFactory.metaPrompt(from: context)
-        parseError = nil
-        metaFilled = true
-        EvolutionStore.clearSkillSuggestions(for: context.projectID)
-        EvolutionStore.clearWait()
-
-        if Preferences.evolutionRefreshAutoSend {
-            // fillAndSubmit → composer.onSubmit → noteComposerSubmitted arms the wait.
-            composer.fillAndSubmit(meta)
-        } else {
-            composer.setText(meta)
-        }
-        refreshEvolutionPanel()
-    }
-
     private func handleEvolutionParse() {
         guard let snapshot = lastSnapshot else { return }
         metaFilled = false
@@ -317,18 +299,29 @@ final class ActivityFeedView: NSView {
     private func handleEvolutionSelect(_ item: EvolutionSuggestion) {
         let prompt = item.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty else { return }
-        // Always fill first; only send when「点选即发」is on.
-        // Wait-arming still happens inside composer.onSubmit when the text is a meta-prompt.
-        if Preferences.evolutionAutoSend {
+
+        let shouldSend: Bool
+        switch item.source {
+        case .fixed:
+            // 「点选直发」controls fixed asks.
+            shouldSend = Preferences.evolutionRefreshAutoSend
+            if !shouldSend { metaFilled = true }
+        case .parsed, .skill, .heuristic, .demo:
+            // 「建议即发」controls parsed suggestion rows.
+            shouldSend = Preferences.evolutionAutoSend
+        }
+
+        if shouldSend {
             composer.fillAndSubmit(prompt)
         } else {
             composer.setText(prompt)
         }
+        refreshEvolutionPanel()
     }
 
-    /// When user (or refresh直发) submits a meta-prompt, arm P2 wait-for-turn.
+    /// Fixed ask / skill meta → arm wait-for-turn so we auto-split the answer.
     private func noteComposerSubmitted(_ text: String) {
-        guard EvolutionPromptFactory.looksLikeMetaPrompt(text) else { return }
+        guard EvolutionFixedPrompts.looksLikeFixedPrompt(text) else { return }
         guard let snapshot = lastSnapshot,
               let context = EvolutionContextBuilder.build(snapshot: snapshot) else { return }
         metaFilled = false

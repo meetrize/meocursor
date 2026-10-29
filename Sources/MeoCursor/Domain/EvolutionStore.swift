@@ -1,27 +1,36 @@
 import Foundation
 
-/// In-memory cache of Skill-parsed suggestions + P2 wait-for-turn state.
+/// In-memory cache of parsed suggestions + P2 wait-for-turn state.
 enum EvolutionStore {
-    private static var skillByProject: [String: [EvolutionSuggestion]] = [:]
+    private static var parsedByProject: [String: [EvolutionSuggestion]] = [:]
     private static var wait: EvolutionWait?
     private static let lock = NSLock()
 
-    static func skillSuggestions(for projectID: String) -> [EvolutionSuggestion]? {
+    static func parsedSuggestions(for projectID: String) -> [EvolutionSuggestion]? {
         lock.lock()
         defer { lock.unlock() }
-        return skillByProject[projectID]
+        return parsedByProject[projectID]
+    }
+
+    static func setParsedSuggestions(_ items: [EvolutionSuggestion], for projectID: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        parsedByProject[projectID] = items
+    }
+
+    /// Back-compat name used by older call sites.
+    static func skillSuggestions(for projectID: String) -> [EvolutionSuggestion]? {
+        parsedSuggestions(for: projectID)
     }
 
     static func setSkillSuggestions(_ items: [EvolutionSuggestion], for projectID: String) {
-        lock.lock()
-        defer { lock.unlock() }
-        skillByProject[projectID] = items
+        setParsedSuggestions(items, for: projectID)
     }
 
     static func clearSkillSuggestions(for projectID: String) {
         lock.lock()
         defer { lock.unlock() }
-        skillByProject[projectID] = nil
+        parsedByProject[projectID] = nil
     }
 
     static func currentWait() -> EvolutionWait? {
@@ -34,21 +43,6 @@ enum EvolutionStore {
         lock.lock()
         defer { lock.unlock() }
         return wait?.projectID == projectID
-    }
-
-    static func beginWait(projectID: String, context: EvolutionContext, session: TranscriptSession?) {
-        lock.lock()
-        defer { lock.unlock() }
-        wait = EvolutionWait(
-            projectID: projectID,
-            startedAt: Date(),
-            baselineSessionID: context.sessionID ?? session?.id,
-            baselineModifiedAt: session?.modifiedAt,
-            baselineAnswerFingerprint: EvolutionPromptFactory.answerFingerprint(
-                context.lastAnswer.isEmpty ? (session.map { _ in "" } ?? "") : context.lastAnswer
-            ),
-            sawStreaming: false
-        )
     }
 
     static func beginWait(from snapshot: PortalSnapshot, context: EvolutionContext) {
@@ -90,21 +84,26 @@ enum EvolutionPresenter {
             return .empty
         }
 
+        let fixed = EvolutionFixedPrompts.all(for: context)
+        let parsed = EvolutionStore.parsedSuggestions(for: context.projectID) ?? []
+
         if let parseError {
             return EvolutionState(
                 projectID: context.projectID,
                 status: .parseFailed(parseError),
-                suggestions: displaySuggestions(context: context),
+                fixedPrompts: fixed,
+                parsedSuggestions: parsed,
                 statusDetail: "解析失败"
             )
         }
 
         if EvolutionStore.isWaiting(for: context.projectID) {
-            let detail = context.turnStatus == .streaming ? "等待 Skill 回答中…" : "等待 turn 结束…"
+            let detail = context.turnStatus == .streaming ? "等待 AI 回答…" : "等待 turn 结束…"
             return EvolutionState(
                 projectID: context.projectID,
                 status: .waiting,
-                suggestions: displaySuggestions(context: context),
+                fixedPrompts: fixed,
+                parsedSuggestions: parsed,
                 statusDetail: detail
             )
         }
@@ -113,45 +112,37 @@ enum EvolutionPresenter {
             return EvolutionState(
                 projectID: context.projectID,
                 status: .busy,
-                suggestions: displaySuggestions(context: context),
+                fixedPrompts: fixed,
+                parsedSuggestions: parsed,
                 statusDetail: "对话进行中…"
             )
         }
 
-        if context.lastPrompt.isEmpty && context.lastAnswer.isEmpty {
-            return EvolutionState(
-                projectID: context.projectID,
-                status: .needConversation,
-                suggestions: displaySuggestions(context: context),
-                statusDetail: context.projectID
-            )
-        }
-
-        let skill = EvolutionStore.skillSuggestions(for: context.projectID)
         let detail: String
         if metaFilled {
-            detail = "元提示词已填入 · 发送后自动解析"
-        } else if let skill, !skill.isEmpty {
-            detail = "Skill · \(skill.count) 条"
+            detail = "固定提问已填入 · 发送后解析"
+        } else if !parsed.isEmpty {
+            detail = "已拆解 \(parsed.count) 条"
         } else {
-            detail = "本地启发 · 可刷新"
+            detail = "点固定提问 → 发送 → 解析回答"
+        }
+
+        let status: EvolutionPanelStatus
+        if metaFilled {
+            status = .metaFilled
+        } else if context.lastPrompt.isEmpty && context.lastAnswer.isEmpty {
+            status = .needConversation
+        } else {
+            status = .ready
         }
 
         return EvolutionState(
             projectID: context.projectID,
-            status: metaFilled ? .metaFilled : .ready,
-            suggestions: displaySuggestions(context: context),
+            status: status,
+            fixedPrompts: fixed,
+            parsedSuggestions: parsed,
             statusDetail: detail
         )
-    }
-
-    private static func displaySuggestions(context: EvolutionContext) -> [EvolutionSuggestion] {
-        // Prefer Skill JSON only when it returned a reasonably full set; otherwise
-        // show the local full catalog (完善/测试/提高/新需求/创意…).
-        if let skill = EvolutionStore.skillSuggestions(for: context.projectID), skill.count >= 4 {
-            return skill
-        }
-        return EvolutionHeuristicEngine.suggestions(from: context)
     }
 
     @discardableResult
@@ -160,17 +151,17 @@ enum EvolutionPresenter {
             return (.empty, "请先点选项目")
         }
         let rawAnswer = rawAnswerText(snapshot: snapshot, context: context)
-        let result = EvolutionResultParser.parse(rawAnswer)
+        let result = EvolutionAnswerSplitter.split(rawAnswer)
         if result.suggestions.isEmpty {
             let err = result.error ?? "无建议"
             return (state(from: snapshot, parseError: err), err)
         }
-        EvolutionStore.setSkillSuggestions(result.suggestions, for: context.projectID)
+        EvolutionStore.setParsedSuggestions(result.suggestions, for: context.projectID)
         EvolutionStore.clearWait()
-        return (state(from: snapshot), nil)
+        // Soft warning only matters when nothing usable was produced.
+        return (state(from: snapshot), result.suggestions.isEmpty ? result.error : nil)
     }
 
-    /// Prefer newline-preserving transcript read so JSON fences survive.
     static func rawAnswerText(snapshot: PortalSnapshot, context: EvolutionContext) -> String {
         if let session = snapshot.feed.first(where: { $0.projectLabel == context.projectID })
             ?? snapshot.feed.first(where: { $0.id == context.sessionID }) {
@@ -188,7 +179,6 @@ enum EvolutionPresenter {
         case timedOut
     }
 
-    /// Drive P2 auto-parse from each portal snapshot tick.
     static func tickWait(snapshot: PortalSnapshot) -> WaitTick {
         guard var wait = EvolutionStore.currentWait() else { return .idle }
 
@@ -207,14 +197,14 @@ enum EvolutionPresenter {
             return .stillWaiting
         }
 
-        // Refresh local wait copy after possible markSawStreaming
         wait = EvolutionStore.currentWait() ?? wait
 
         let session = snapshot.feed.first { $0.projectLabel == context.projectID }
         let raw = rawAnswerText(snapshot: snapshot, context: context)
         let fingerprint = EvolutionPromptFactory.answerFingerprint(raw)
-        let promptIsMeta = EvolutionPromptFactory.looksLikeMetaPrompt(context.lastPrompt)
+        let promptIsAsk = EvolutionFixedPrompts.looksLikeFixedPrompt(context.lastPrompt)
         let answerLooks = EvolutionPromptFactory.looksLikeEvolutionAnswer(raw)
+            || looksLikeListAnswer(raw)
 
         let sessionChanged = (session?.id ?? context.sessionID) != wait.baselineSessionID
         let mtimeAdvanced: Bool = {
@@ -224,38 +214,46 @@ enum EvolutionPresenter {
             return now > base.addingTimeInterval(0.5)
         }()
         let answerChanged = fingerprint != wait.baselineAnswerFingerprint
-        let progressed = wait.sawStreaming || sessionChanged || mtimeAdvanced || answerChanged || promptIsMeta
+        let progressed = wait.sawStreaming || sessionChanged || mtimeAdvanced || answerChanged || promptIsAsk
 
         guard progressed else { return .stillWaiting }
 
-        // Only parse when this looks like our evolution turn.
-        guard promptIsMeta || answerLooks else {
-            // New unrelated turn finished while we waited — abandon wait.
+        guard promptIsAsk || answerLooks else {
             if wait.sawStreaming || sessionChanged {
                 EvolutionStore.clearWait()
-                return .failed("最近一轮不是进化元提示词，已取消等待")
+                return .failed("最近一轮不是自进化提问，已取消等待")
             }
             return .stillWaiting
         }
 
-        // Still open / unknown with empty answer — keep waiting.
         if raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return .stillWaiting
         }
 
-        // Prefer ended; allow idleUnknown if answer already looks like JSON.
         if context.turnStatus != .ended && !answerLooks {
             return .stillWaiting
         }
 
-        let result = EvolutionResultParser.parse(raw)
+        let result = EvolutionAnswerSplitter.split(raw)
         if result.suggestions.isEmpty {
             let err = result.error ?? "无建议"
             EvolutionStore.clearWait()
             return .failed(err)
         }
-        EvolutionStore.setSkillSuggestions(result.suggestions, for: context.projectID)
+        EvolutionStore.setParsedSuggestions(result.suggestions, for: context.projectID)
         EvolutionStore.clearWait()
         return .parsed(state(from: snapshot))
+    }
+
+    private static func looksLikeListAnswer(_ text: String) -> Bool {
+        let lines = text.split(whereSeparator: \.isNewline).prefix(40)
+        var numbered = 0
+        for line in lines {
+            let t = line.trimmingCharacters(in: .whitespaces)
+            if t.range(of: #"^\d+[\.、\)]\s+"#, options: .regularExpression) != nil {
+                numbered += 1
+            }
+        }
+        return numbered >= 2
     }
 }
