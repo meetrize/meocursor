@@ -18,10 +18,12 @@
 Busy 判定（落地）：
 
 1. 读 jsonl **最后一条完整 JSON**（不要用「尾部 8KB 里是否出现过 `turn_ended`」——旧回合的 ended 会误伤）
-2. 若末行 **不是** `turn_ended`，且 `mtime` 在 `activeTurnWindow`（默认 120s）内 → **BUSY / streaming**
-3. 或 size/mtime 在 `growingWindow`（3s）内刚增长 → **BUSY**
-4. 末行已是 `turn_ended` 且 `mtime` 在 `staleWindow`（8s）内 → **STALE**
-5. 否则 → **IDLE**
+2. 解析 **顶层** `type` / `role`（禁止对整行做 `"type":"turn_ended"` 子串匹配——正文里常有该字符串会误判 Idle）
+3. 若末行顶层 **不是** `turn_ended`，且 `mtime` 在 `activeTurnWindow`（默认 45min，仅防遗弃文件）内 → **BUSY / streaming**  
+   （长工具调用可能数分钟不写 jsonl，不能用短窗口）
+4. 或 size/mtime 在 `growingWindow`（3s）内刚增长 → **BUSY**
+5. 末行已是 `turn_ended` 且 `mtime` 在 `staleWindow`（8s）内 → **STALE**
+6. 否则 → **IDLE**
 
 ## Transcript
 

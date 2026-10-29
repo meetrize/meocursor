@@ -127,19 +127,28 @@ final class PortalViewModel {
             )
 
             let elapsed = Date().timeIntervalSince(started)
+            let busyLabels = fused.projects
+                .filter(\.activity.isBusy)
+                .map(\.label)
+                .sorted()
+                .joined(separator: ",")
             let line = String(
-                format: "scan %.0fms projects=%d feed=%d cursor=%d labels=%@",
+                format: "scan %.0fms projects=%d feed=%d cursor=%d busy=%d labels=%@",
                 elapsed * 1000,
                 fused.projects.count,
                 fused.feed.count,
                 process.cursorProcessDetected ? 1 : 0,
+                fused.kpi.busyCount,
                 openLabels.sorted().joined(separator: ",") as NSString
             )
             NSLog("[MeoCursor] %@", line)
             // Always write a breadcrumb so we can diagnose without Console.app.
             let crumb = URL(fileURLWithPath: "/tmp/meocursor-last-scan.txt")
-            try? (line + "\n" + fused.projects.map(\.label).joined(separator: ",") + "\n")
-                .write(to: crumb, atomically: true, encoding: .utf8)
+            let body = line
+                + "\nbusyLabels=\(busyLabels.isEmpty ? "-" : busyLabels)"
+                + "\nprojects=\(fused.projects.map { "\($0.label):\($0.activity.shortLabel)" }.joined(separator: ","))"
+                + "\n"
+            try? body.write(to: crumb, atomically: true, encoding: .utf8)
 
             self.publish(fused)
         }

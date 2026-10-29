@@ -1,7 +1,7 @@
 import Foundation
 
 struct TranscriptTailResult: Equatable {
-    /// True only when the **last complete JSON line** is `turn_ended`.
+    /// True only when the **last complete JSON line** has top-level `type == turn_ended`.
     var sawTurnEnded: Bool
     var endedStatus: String?
     /// Rough role/type of the last complete line: turn_ended / user / assistant / other.
@@ -38,26 +38,33 @@ enum TranscriptTailReader {
             return TranscriptTailResult(sawTurnEnded: false, endedStatus: nil, lastLineKind: "error")
         }
 
-        // IMPORTANT: only the last complete JSON object counts.
-        // Older `turn_ended` still sitting in the 8KB window must NOT win.
+        // Only the last complete JSON object counts.
+        // Must parse top-level keys — never substring-match `"type":"turn_ended"`
+        // (assistant text / tool payloads often embed that string and caused false Idle).
         let lines = text.split(whereSeparator: \.isNewline).map(String.init)
         for line in lines.reversed() {
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
             guard trimmed.hasPrefix("{"), trimmed.hasSuffix("}") else { continue }
+            guard let obj = parseObject(trimmed) else { continue }
 
-            if isTurnEnded(trimmed) {
+            if let type = obj["type"] as? String, type == "turn_ended" {
+                let status = obj["status"] as? String
                 return TranscriptTailResult(
                     sawTurnEnded: true,
-                    endedStatus: extractJSONStringValue(trimmed, key: "status"),
+                    endedStatus: status,
                     lastLineKind: "turn_ended"
                 )
             }
-            if trimmed.contains("\"role\":\"user\"") || trimmed.contains("\"role\": \"user\"")
-                || trimmed.contains("user_query") {
-                return TranscriptTailResult(sawTurnEnded: false, endedStatus: nil, lastLineKind: "user")
+            if let role = obj["role"] as? String {
+                if role == "user" {
+                    return TranscriptTailResult(sawTurnEnded: false, endedStatus: nil, lastLineKind: "user")
+                }
+                if role == "assistant" {
+                    return TranscriptTailResult(sawTurnEnded: false, endedStatus: nil, lastLineKind: "assistant")
+                }
             }
-            if trimmed.contains("\"role\":\"assistant\"") || trimmed.contains("\"role\": \"assistant\"") {
-                return TranscriptTailResult(sawTurnEnded: false, endedStatus: nil, lastLineKind: "assistant")
+            if let type = obj["type"] as? String {
+                return TranscriptTailResult(sawTurnEnded: false, endedStatus: nil, lastLineKind: type)
             }
             return TranscriptTailResult(sawTurnEnded: false, endedStatus: nil, lastLineKind: "other")
         }
@@ -65,24 +72,8 @@ enum TranscriptTailReader {
         return TranscriptTailResult(sawTurnEnded: false, endedStatus: nil, lastLineKind: "unknown")
     }
 
-    private static func isTurnEnded(_ jsonLine: String) -> Bool {
-        jsonLine.contains("\"type\":\"turn_ended\"")
-            || jsonLine.contains("\"type\": \"turn_ended\"")
-    }
-
-    private static func extractJSONStringValue(_ jsonLine: String, key: String) -> String? {
-        let patterns = [
-            "\"\(key)\"\\s*:\\s*\"([^\"]+)\"",
-            "\"\(key)\"\\s*:\\s*([A-Za-z0-9_\\-]+)",
-        ]
-        for pattern in patterns {
-            guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
-            let range = NSRange(jsonLine.startIndex..<jsonLine.endIndex, in: jsonLine)
-            if let match = regex.firstMatch(in: jsonLine, range: range), match.numberOfRanges >= 2,
-               let r = Range(match.range(at: 1), in: jsonLine) {
-                return String(jsonLine[r])
-            }
-        }
-        return nil
+    private static func parseObject(_ jsonLine: String) -> [String: Any]? {
+        guard let data = jsonLine.data(using: .utf8) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     }
 }

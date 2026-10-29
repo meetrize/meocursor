@@ -63,7 +63,9 @@ final class TranscriptIndexer {
                 let mtimeGrew = prev.map { entry.mtime > $0.mtime } ?? false
                 let justGrew = (sizeGrew || mtimeGrew) && age <= MCConfig.growingWindow
 
-                // Live turn: last line is not turn_ended, and file was touched within activeTurnWindow.
+                // Live turn: last *top-level* line is not turn_ended.
+                // Age is only a safety cap for abandoned files; do not require "fresh" mtime —
+                // agents often run tools for minutes without appending to jsonl.
                 let openTurn = !tail.sawTurnEnded && age <= MCConfig.activeTurnWindow
                 let growing = justGrew || openTurn
 

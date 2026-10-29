@@ -24,9 +24,10 @@ enum FusionEngine {
 
             // NOTE (2026-10 Cursor): extension-host role=agent-exec stays alive for every
             // open workspace, even when idle. Do NOT treat hasAgentExec alone as Busy.
-            // Busy = transcript bytes/mtime growing; Stale = recent write cooldown.
+            // Busy = open transcript turn (last line ≠ turn_ended) and/or recent growth.
+            let hasStreamingSession = labelSessions.contains { $0.turnStatus == .streaming }
             let activity: ProjectActivity
-            if growing {
+            if growing || hasStreamingSession {
                 let reason: BusyReason = hasAgentExec ? .both : .transcriptGrowing
                 activity = .busy(reason: reason)
             } else if recentWrite {

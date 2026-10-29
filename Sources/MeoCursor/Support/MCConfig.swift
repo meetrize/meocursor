@@ -6,9 +6,10 @@ enum MCConfig {
     static let growingWindow: TimeInterval = 3.0
     /// After turn_ended, keep STALE this long.
     static let staleWindow: TimeInterval = 8.0
-    /// Turn still open (last jsonl line ≠ turn_ended) → BUSY while mtime within this.
-    /// Agents often pause >3s between tool writes; 3s was missing most of a live turn.
-    static let activeTurnWindow: TimeInterval = 120.0
+    /// Open turn (last jsonl line ≠ turn_ended) stays BUSY while mtime within this.
+    /// Long shell/tools can go many minutes without appending to the transcript; 120s
+    /// falsely flipped live agents to Idle. Cap only abandons stuck files without `turn_ended`.
+    static let activeTurnWindow: TimeInterval = 45 * 60
     static let feedLimit = 30
     static let maxSessionsPerProject = 50
     static let tailReadBytes = 8 * 1024
