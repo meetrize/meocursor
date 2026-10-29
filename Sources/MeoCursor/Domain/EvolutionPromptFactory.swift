@@ -7,7 +7,7 @@ enum EvolutionPromptFactory {
     static func metaPrompt(from context: EvolutionContext) -> String {
         let prompt = clip(context.lastPrompt, limit: 3500)
         let answer = clip(context.lastAnswer, limit: 4500)
-        let hints = clip(context.projectHints, limit: 1200)
+        let hints = clip(context.projectHints, limit: 2400)
 
         return """
         请严格按 skill `\(skillName)` 执行。
@@ -24,10 +24,11 @@ enum EvolutionPromptFactory {
         \(answer.isEmpty ? "（空）" : answer)
 
         ### project_hints
+        （含 README / 规则 / 近期 git oneline 摘要；非全量历史。建议先据此定位，再按需 git show / 读源码。）
         \(hints)
 
         ## 要求
-        只输出 3–7 条下一步提示词建议的 JSON 数组（可包在 ```json 围栏中），字段含 id/kind/title/prompt/rationale。不要写前言或总结。
+        只输出 3–7 条下一步提示词建议的 JSON 数组（可包在 ```json 围栏中），字段含 id/kind/title/prompt/rationale。建议须贴合近期演进，不要空泛口号。不要写前言或总结。
         """
     }
 
