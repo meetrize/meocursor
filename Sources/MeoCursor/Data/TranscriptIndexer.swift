@@ -18,7 +18,7 @@ final class TranscriptIndexer {
                 sessions: [],
                 sessionsByLabel: [:],
                 growingLabels: [],
-                scanError: "无法读取 \(root.path)"
+                scanError: "无法读取会话目录：\(root.path)"
             )
         }
 

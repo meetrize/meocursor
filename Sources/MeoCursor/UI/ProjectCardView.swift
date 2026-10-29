@@ -62,9 +62,9 @@ final class ProjectCardView: NSView {
         if let at = project.lastActivityAt {
             last = RelativeTime.format(at)
         } else {
-            last = "—"
+            last = "无"
         }
-        metaLabel.stringValue = "sessions: \(project.sessionCount)  ·  last \(last)"
+        metaLabel.stringValue = "会话 \(project.sessionCount)  ·  最近 \(last)"
 
         let busy = project.activity.isBusy
         dot.setActive(busy, color: Theme.activityColor(project.activity))
@@ -89,12 +89,13 @@ final class ProjectCardView: NSView {
 enum RelativeTime {
     static func format(_ date: Date, now: Date = Date()) -> String {
         let s = now.timeIntervalSince(date)
-        if s < 1 { return "now" }
-        if s < 60 { return String(format: "%.0fs", s) }
-        if s < 3600 { return String(format: "%.0fm", s / 60) }
-        if s < 86_400 { return String(format: "%.0fh", s / 3600) }
+        if s < 1 { return "刚刚" }
+        if s < 60 { return String(format: "%.0f 秒前", s) }
+        if s < 3600 { return String(format: "%.0f 分钟前", s / 60) }
+        if s < 86_400 { return String(format: "%.0f 小时前", s / 3600) }
         let f = DateFormatter()
-        f.dateFormat = "MM-dd"
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "M月d日"
         return f.string(from: date)
     }
 

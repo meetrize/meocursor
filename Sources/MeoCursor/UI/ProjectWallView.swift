@@ -4,7 +4,7 @@ import AppKit
 final class ProjectWallView: NSView {
     var onSelectProject: ((String) -> Void)?
 
-    private let titleLabel = NSTextField(labelWithString: "PROJECTS")
+    private let titleLabel = NSTextField(labelWithString: "项目")
     private let scroll = NSScrollView()
     private let document = FlippedClipView()
     private let emptyLabel = NSTextField(wrappingLabelWithString: "")

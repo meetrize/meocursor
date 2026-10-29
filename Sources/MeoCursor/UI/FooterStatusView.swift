@@ -2,7 +2,7 @@ import AppKit
 
 final class FooterStatusView: NSView {
     private let statusLabel = NSTextField(labelWithString: "")
-    private let sourceLabel = NSTextField(labelWithString: "源: extension-host env + agent-transcripts")
+    private let sourceLabel = NSTextField(labelWithString: "数据源：进程环境变量 + 会话记录")
     private let scanLabel = NSTextField(labelWithString: "")
     private let errorLabel = NSTextField(labelWithString: "")
 

@@ -4,7 +4,7 @@ import AppKit
 final class ActivityFeedView: NSView {
     var onReveal: ((TranscriptSession) -> Void)?
 
-    private let titleLabel = NSTextField(labelWithString: "ACTIVITY FEED")
+    private let titleLabel = NSTextField(labelWithString: "最近活动")
     private let filterLabel = NSTextField(labelWithString: "")
     private let clearFilterButton = NSButton(title: "清除过滤", target: nil, action: nil)
     private let scroll = NSScrollView()
@@ -81,7 +81,7 @@ final class ActivityFeedView: NSView {
     func apply(_ snapshot: PortalSnapshot) {
         rows = snapshot.feed
         let hasFilter = snapshot.filteredProjectID != nil
-        filterLabel.stringValue = snapshot.filteredProjectID.map { "filter: \($0)" } ?? ""
+        filterLabel.stringValue = snapshot.filteredProjectID.map { "筛选：\($0)" } ?? ""
         clearFilterButton.isHidden = !hasFilter
 
         if rows.isEmpty {
@@ -217,21 +217,21 @@ final class ActivityRowView: NSView {
         let promptShort = TranscriptPreviewReader.abbreviate(promptFull, limit: MCConfig.promptAbbrevLimit)
         let answerShort = TranscriptPreviewReader.abbreviate(answerFull, limit: MCConfig.answerAbbrevLimit)
 
-        promptLabel.stringValue = "你: \(promptShort)"
-        answerLabel.stringValue = "AI: \(answerShort)"
+        promptLabel.stringValue = "你：\(promptShort)"
+        answerLabel.stringValue = "AI：\(answerShort)"
         promptLabel.toolTip = "提示词\n\n" + TranscriptPreviewReader.tooltipText(promptFull)
         answerLabel.toolTip = "AI 回答\n\n" + TranscriptPreviewReader.tooltipText(answerFull)
         toolTip = [
-            "项目: \(session.projectLabel)",
-            "会话: \(session.id)",
+            "项目：\(session.projectLabel)",
+            "会话：\(session.id)",
             "",
-            "提示词:",
+            "提示词：",
             TranscriptPreviewReader.tooltipText(promptFull),
             "",
-            "AI 回答:",
+            "AI 回答：",
             TranscriptPreviewReader.tooltipText(answerFull),
             "",
-            session.fileURL.path,
+            "文件：\(session.fileURL.path)",
         ].joined(separator: "\n")
 
         let streaming = session.turnStatus == .streaming

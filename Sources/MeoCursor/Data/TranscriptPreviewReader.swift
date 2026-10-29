@@ -128,7 +128,7 @@ enum TranscriptPreviewReader {
 
     static func abbreviate(_ text: String, limit: Int) -> String {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty else { return "—" }
+        guard !t.isEmpty else { return "无" }
         if t.count <= limit { return t }
         let idx = t.index(t.startIndex, offsetBy: max(0, limit - 1))
         return String(t[..<idx]) + "…"
@@ -137,9 +137,9 @@ enum TranscriptPreviewReader {
     /// Tooltip-safe length (AppKit tooltips get unwieldy past a few KB).
     static func tooltipText(_ text: String) -> String {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if t.isEmpty { return "(空)" }
+        if t.isEmpty { return "（空）" }
         if t.count <= MCConfig.tooltipMaxChars { return t }
         let idx = t.index(t.startIndex, offsetBy: MCConfig.tooltipMaxChars)
-        return String(t[..<idx]) + "\n…(已截断)"
+        return String(t[..<idx]) + "\n…（已截断）"
     }
 }

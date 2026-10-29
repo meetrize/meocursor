@@ -12,9 +12,9 @@ enum ProjectActivity: Equatable {
 
     var shortLabel: String {
         switch self {
-        case .busy: return "BUSY"
-        case .stale: return "STALE"
-        case .idle: return "IDLE"
+        case .busy: return "忙碌"
+        case .stale: return "刚停"
+        case .idle: return "空闲"
         }
     }
 }
@@ -41,9 +41,9 @@ enum TurnStatus: Equatable {
 
     var shortLabel: String {
         switch self {
-        case .streaming: return "streaming"
-        case .ended: return "ended"
-        case .idleUnknown: return "idle"
+        case .streaming: return "进行中"
+        case .ended: return "已结束"
+        case .idleUnknown: return "空闲"
         }
     }
 }

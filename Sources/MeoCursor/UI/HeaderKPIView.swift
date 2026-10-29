@@ -9,7 +9,7 @@ final class HeaderKPIView: NSView {
 
     private let brandLabel = NSTextField(labelWithString: "MeoCursor")
     private let liveDot = PulseDotView()
-    private let liveLabel = NSTextField(labelWithString: "LIVE")
+    private let liveLabel = NSTextField(labelWithString: "在线")
     private let refreshLabel = NSTextField(labelWithString: "")
     private let projectsValue = NSTextField(labelWithString: "0")
     private let projectsCaption = NSTextField(labelWithString: "项目")
@@ -84,9 +84,9 @@ final class HeaderKPIView: NSView {
     func apply(_ snapshot: PortalSnapshot) {
         let live = snapshot.kpi.liveOK && snapshot.presence != .notRunning
         liveDot.setActive(live, color: live ? Theme.liveGreen : Theme.liveRed)
-        liveLabel.stringValue = live ? "LIVE" : "OFF"
+        liveLabel.stringValue = live ? "在线" : "离线"
         liveLabel.textColor = live ? Theme.liveGreen : Theme.liveRed
-        refreshLabel.stringValue = String(format: "· %.1fs", snapshot.kpi.refreshInterval)
+        refreshLabel.stringValue = String(format: "· 刷新 %.1f 秒", snapshot.kpi.refreshInterval)
         projectsValue.stringValue = "\(snapshot.kpi.projectCount)"
         busyValue.stringValue = "\(snapshot.kpi.busyCount)"
         busyValue.textColor = snapshot.kpi.busyCount > 0 ? Theme.busy : Theme.primaryText
