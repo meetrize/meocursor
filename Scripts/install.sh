@@ -102,8 +102,9 @@ fi
 echo "==> Done"
 echo "    Source : $SRC"
 echo "    Installed: $DEST"
-echo "    Tip: 若点击项目无法切换 Cursor 窗口，请在"
-echo "         系统设置 → 隐私与安全性 → 辅助功能 中勾选 MeoCursor。"
+echo "    Tip: 每次重新安装后签名会变，系统可能要求重新授权「辅助功能」。"
+echo "         若已勾选仍无效：取消勾选 → 再勾选 → 完全退出 MeoCursor 后重开。"
+echo "         路径：系统设置 → 隐私与安全性 → 辅助功能（或设备与数据访问）"
 
 if [[ "$OPEN_AFTER" -eq 1 ]]; then
   echo "    Opening…"

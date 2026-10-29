@@ -53,7 +53,7 @@ final class PortalViewModel {
             NSLog("[MeoCursor] focused Cursor window: %@", title)
             lastFocusError = nil
         case .needsAccessibility:
-            lastFocusError = "需要辅助功能权限才能切换 Cursor 窗口（系统设置 → 隐私与安全性 → 辅助功能）"
+            lastFocusError = "未获得辅助功能权限。请在系统设置中重新勾选 MeoCursor，然后完全退出再打开本应用。"
         case .noCursor:
             lastFocusError = "未找到 Cursor 进程"
         case .noMatchingWindow:

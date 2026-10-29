@@ -24,7 +24,9 @@ enum CursorWindowFocuser {
         let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return .failed }
 
-        if !ensureAccessibility(prompt: promptIfNeeded) {
+        // Silent check only — never call AXIsProcessTrustedWithOptions(prompt:true)
+        // on the hot path (that re-pops the system permission sheet every click).
+        if !AccessibilityPermission.ensureTrustedOrGuideUser() {
             return .needsAccessibility
         }
 
@@ -185,15 +187,6 @@ enum CursorWindowFocuser {
     }
 
     // MARK: - AX helpers
-
-    private static func ensureAccessibility(prompt: Bool) -> Bool {
-        if AXIsProcessTrusted() { return true }
-        if prompt {
-            let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-            return AXIsProcessTrustedWithOptions(opts)
-        }
-        return false
-    }
 
     private static func cursorApplication() -> NSRunningApplication? {
         let running = NSWorkspace.shared.runningApplications
