@@ -1,0 +1,8 @@
+# Commit messages
+
+When Cursor auto-generates a Git commit message for this repository (SCM sparkle / “Generate Commit Message”):
+
+- Always write the commit message in **Simplified Chinese** (简体中文).
+- Do **not** follow the language of older English commits in history; prefer Chinese every time.
+- Keep a concise subject line (约 50 字以内); add a short body only when the change is non-obvious.
+- Prefer conventional intent wording in Chinese, e.g. `修复…` / `新增…` / `优化…` / `更新…`.
