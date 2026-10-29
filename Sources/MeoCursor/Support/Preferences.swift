@@ -21,8 +21,18 @@ enum Preferences {
         set { defaults.set(Double(newValue), forKey: Keys.projectsRatio) }
     }
 
+    /// After switching to a Cursor window, click + ⌘L to focus the AI input.
+    static var focusAIInputAfterSwitch: Bool {
+        get {
+            if defaults.object(forKey: Keys.focusAIInput) == nil { return true }
+            return defaults.bool(forKey: Keys.focusAIInput)
+        }
+        set { defaults.set(newValue, forKey: Keys.focusAIInput) }
+    }
+
     private enum Keys {
         static let showClosed = "meocursor.showClosedProjectSessions"
         static let projectsRatio = "meocursor.projectsColumnRatio"
+        static let focusAIInput = "meocursor.focusAIInputAfterSwitch"
     }
 }

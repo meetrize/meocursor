@@ -1,7 +1,12 @@
 import AppKit
 import QuartzCore
 
+/// Compact titlebar strip. Leading inset clears the traffic lights under `fullSizeContentView`.
 final class HeaderKPIView: NSView {
+    /// Space reserved for close / minimize / zoom on the left.
+    static let trafficLightClearance: CGFloat = 86
+    static let preferredHeight: CGFloat = 36
+
     private let brandLabel = NSTextField(labelWithString: "MeoCursor")
     private let liveDot = PulseDotView()
     private let liveLabel = NSTextField(labelWithString: "LIVE")
@@ -18,11 +23,11 @@ final class HeaderKPIView: NSView {
         wantsLayer = true
         layer?.backgroundColor = Theme.background.cgColor
 
-        brandLabel.font = Theme.titleFont(size: 22)
+        brandLabel.font = Theme.titleFont(size: 14)
         brandLabel.textColor = Theme.primaryText
-        liveLabel.font = Theme.monoFont(size: 12)
+        liveLabel.font = Theme.monoFont(size: 11)
         liveLabel.textColor = Theme.secondaryText
-        refreshLabel.font = Theme.monoFont(size: 12)
+        refreshLabel.font = Theme.monoFont(size: 11)
         refreshLabel.textColor = Theme.secondaryText
 
         for (value, caption) in [
@@ -30,30 +35,28 @@ final class HeaderKPIView: NSView {
             (busyValue, busyCaption),
             (sessionsValue, sessionsCaption),
         ] {
-            value.font = Theme.kpiFont(size: 28)
-            value.textColor = Theme.primaryText
-            value.alignment = .right
             caption.font = Theme.monoFont(size: 11)
             caption.textColor = Theme.secondaryText
-            caption.alignment = .right
+            value.font = Theme.titleFont(size: 13)
+            value.textColor = Theme.primaryText
         }
 
         let stack = NSStackView(views: [
             brandLabel,
-            spacer(width: 20),
+            spacer(width: 14),
             liveDot,
             liveLabel,
             refreshLabel,
-            NSView(), // flexible
-            metricStack(projectsValue, projectsCaption),
-            spacer(width: 28),
-            metricStack(busyValue, busyCaption),
-            spacer(width: 28),
-            metricStack(sessionsValue, sessionsCaption),
+            NSView(), // flexible middle
+            metricInline(projectsCaption, projectsValue),
+            spacer(width: 18),
+            metricInline(busyCaption, busyValue),
+            spacer(width: 18),
+            metricInline(sessionsCaption, sessionsValue),
         ])
         stack.orientation = .horizontal
         stack.alignment = .centerY
-        stack.spacing = 8
+        stack.spacing = 6
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
 
@@ -62,12 +65,12 @@ final class HeaderKPIView: NSView {
         addSubview(hairline)
 
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20),
-            stack.topAnchor.constraint(equalTo: topAnchor, constant: 10),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
-            liveDot.widthAnchor.constraint(equalToConstant: 10),
-            liveDot.heightAnchor.constraint(equalToConstant: 10),
+            // Clear traffic lights; stay vertically centered in the slim bar.
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.trafficLightClearance),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -0.5),
+            liveDot.widthAnchor.constraint(equalToConstant: 8),
+            liveDot.heightAnchor.constraint(equalToConstant: 8),
             hairline.leadingAnchor.constraint(equalTo: leadingAnchor),
             hairline.trailingAnchor.constraint(equalTo: trailingAnchor),
             hairline.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -83,18 +86,19 @@ final class HeaderKPIView: NSView {
         liveDot.setActive(live, color: live ? Theme.liveGreen : Theme.liveRed)
         liveLabel.stringValue = live ? "LIVE" : "OFF"
         liveLabel.textColor = live ? Theme.liveGreen : Theme.liveRed
-        refreshLabel.stringValue = String(format: "刷新 %.1fs", snapshot.kpi.refreshInterval)
+        refreshLabel.stringValue = String(format: "· %.1fs", snapshot.kpi.refreshInterval)
         projectsValue.stringValue = "\(snapshot.kpi.projectCount)"
         busyValue.stringValue = "\(snapshot.kpi.busyCount)"
         busyValue.textColor = snapshot.kpi.busyCount > 0 ? Theme.busy : Theme.primaryText
         sessionsValue.stringValue = "\(snapshot.kpi.sessionCount)"
     }
 
-    private func metricStack(_ value: NSTextField, _ caption: NSTextField) -> NSStackView {
-        let s = NSStackView(views: [value, caption])
-        s.orientation = .vertical
-        s.alignment = .trailing
-        s.spacing = 0
+    /// Horizontal metric: `项目  5`
+    private func metricInline(_ caption: NSTextField, _ value: NSTextField) -> NSStackView {
+        let s = NSStackView(views: [caption, value])
+        s.orientation = .horizontal
+        s.alignment = .lastBaseline
+        s.spacing = 6
         return s
     }
 
@@ -113,7 +117,7 @@ final class PulseDotView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.cornerRadius = 5
+        layer?.cornerRadius = 4
         layer?.backgroundColor = color.cgColor
     }
 

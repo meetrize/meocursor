@@ -28,6 +28,11 @@ final class MainWindowController: NSWindowController {
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.isReleasedWhenClosed = false
         window.toolbar = nil
+        if #available(macOS 11.0, *) {
+            window.titlebarSeparatorStyle = .none
+        }
+        // Keep traffic lights vertically aligned with the slim header strip.
+        window.toolbarStyle = .unifiedCompact
         window.setFrameAutosaveName("MeoCursor.MainPortal")
 
         self.init(window: window)

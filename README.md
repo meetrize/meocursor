@@ -51,7 +51,7 @@ INSTALL_DIR="$HOME/Applications" ./Scripts/install.sh
 | 操作 | 行为 |
 |------|------|
 | 启动 | 打开 Portal，立即扫描，之后每 1s 刷新 |
-| 点击项目卡 | 切换到对应 Cursor IDE 窗口；过滤右侧 Feed（再点取消过滤） |
+| 点击项目卡 | 切换到对应 Cursor IDE 窗口并尽量聚焦 AI 输入框（点底部 + ⌘L）；过滤右侧 Feed（再点取消） |
 | 清除过滤 | Activity 标题旁「清除过滤」 |
 | 悬停会话行 | 完整提示词 / AI 回答（tooltip） |
 | 点击会话行 | Finder 定位对应 `.jsonl` |
