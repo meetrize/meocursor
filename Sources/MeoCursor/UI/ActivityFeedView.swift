@@ -3,6 +3,10 @@ import AppKit
 /// Frame-based activity list — same approach as ProjectWallView for reliable drawing.
 final class ActivityFeedView: NSView {
     var onReveal: ((TranscriptSession) -> Void)?
+    var onClearFilter: (() -> Void)?
+    var onSubmitPrompt: ((String) -> Void)?
+
+    let composer = PromptComposerView(frame: .zero)
 
     private let titleLabel = NSTextField(labelWithString: "最近活动")
     private let filterLabel = NSTextField(labelWithString: "")
@@ -13,7 +17,9 @@ final class ActivityFeedView: NSView {
     private var rowViews: [ActivityRowView] = []
     private var rows: [TranscriptSession] = []
     private var lastIDs: [String] = []
-    var onClearFilter: (() -> Void)?
+    private var promptTargetID: String?
+
+    private static let composerHeight: CGFloat = 96
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -51,6 +57,11 @@ final class ActivityFeedView: NSView {
         emptyLabel.alignment = .center
         emptyLabel.isHidden = true
         addSubview(emptyLabel)
+
+        composer.onSubmit = { [weak self] text in
+            self?.onSubmitPrompt?(text)
+        }
+        addSubview(composer)
     }
 
     @available(*, unavailable)
@@ -58,6 +69,9 @@ final class ActivityFeedView: NSView {
 
     override func layout() {
         super.layout()
+        let composerH = Self.composerHeight
+        composer.frame = NSRect(x: 0, y: 0, width: bounds.width, height: composerH)
+
         titleLabel.frame = NSRect(x: 16, y: bounds.height - 28, width: 140, height: 20)
         clearFilterButton.sizeToFit()
         let btnW = clearFilterButton.frame.width
@@ -73,8 +87,14 @@ final class ActivityFeedView: NSView {
             width: max(0, bounds.width - 180 - (clearFilterButton.isHidden ? 0 : btnW + 8)),
             height: 20
         )
-        scroll.frame = NSRect(x: 0, y: 0, width: bounds.width, height: max(0, bounds.height - 36))
-        emptyLabel.frame = bounds.insetBy(dx: 24, dy: 80)
+        let scrollH = max(0, bounds.height - 36 - composerH)
+        scroll.frame = NSRect(x: 0, y: composerH, width: bounds.width, height: scrollH)
+        emptyLabel.frame = NSRect(
+            x: 24,
+            y: composerH + 40,
+            width: max(0, bounds.width - 48),
+            height: max(0, scrollH - 80)
+        )
         relayoutRows()
     }
 
@@ -83,6 +103,12 @@ final class ActivityFeedView: NSView {
         let hasFilter = snapshot.filteredProjectID != nil
         filterLabel.stringValue = snapshot.filteredProjectID.map { "筛选：\($0)" } ?? ""
         clearFilterButton.isHidden = !hasFilter
+        // Prefer explicit prompt target; fall back to feed filter.
+        let target = snapshot.promptTargetProjectID ?? snapshot.filteredProjectID
+        if target != promptTargetID {
+            promptTargetID = target
+            composer.updateTarget(target)
+        }
 
         if rows.isEmpty {
             emptyLabel.isHidden = false

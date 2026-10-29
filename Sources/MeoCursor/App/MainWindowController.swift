@@ -62,6 +62,14 @@ final class MainWindowController: NSWindowController {
         root.activity.onClearFilter = { [weak self] in
             self?.viewModel.clearFilter()
         }
+        root.activity.onSubmitPrompt = { [weak self] text in
+            guard let self else { return }
+            if let err = self.viewModel.sendPrompt(text) {
+                var snap = self.viewModel.snapshot
+                snap.errorMessage = err
+                self.portalView.apply(snap)
+            }
+        }
 
         viewModel.onChange = { [weak self] snapshot in
             DispatchQueue.main.async {

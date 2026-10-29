@@ -88,6 +88,8 @@ struct PortalSnapshot: Equatable {
     var lastScanAt: Date
     var errorMessage: String?
     var filteredProjectID: String?
+    /// Last project chosen for sending prompts (survives clearing the feed filter).
+    var promptTargetProjectID: String?
 
     static func empty(now: Date, error: String? = nil) -> PortalSnapshot {
         PortalSnapshot(
@@ -104,7 +106,8 @@ struct PortalSnapshot: Equatable {
             presence: .notRunning,
             lastScanAt: now,
             errorMessage: error,
-            filteredProjectID: nil
+            filteredProjectID: nil,
+            promptTargetProjectID: nil
         )
     }
 }

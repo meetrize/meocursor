@@ -16,7 +16,11 @@ enum CursorWindowFocuser {
     }
 
     @discardableResult
-    static func focusWorkspace(label: String, promptIfNeeded: Bool = true) -> FocusResult {
+    static func focusWorkspace(
+        label: String,
+        promptIfNeeded: Bool = true,
+        shouldFocusAIInput: Bool = true
+    ) -> FocusResult {
         let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return .failed }
 
@@ -54,7 +58,7 @@ enum CursorWindowFocuser {
         AXUIElementSetAttributeValue(appElement, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
         activateCursor(app)
 
-        if Preferences.focusAIInputAfterSwitch {
+        if shouldFocusAIInput, Preferences.focusAIInputAfterSwitch {
             // Wait until MeoCursor's mouse-up / card handler fully settles, otherwise
             // macOS hands activation back and the composer caret flashes then vanishes.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
@@ -63,6 +67,39 @@ enum CursorWindowFocuser {
         }
 
         return .focused(windowTitle: best.1)
+    }
+
+    /// Raise the workspace, focus AI input, paste `text`, then press Return to send.
+    @discardableResult
+    static func sendPrompt(_ text: String, to label: String) -> FocusResult {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .failed }
+
+        let result = focusWorkspace(label: label, shouldFocusAIInput: false)
+        guard case .focused = result else { return result }
+        guard let app = cursorApplication() else { return .noCursor }
+
+        // Sequence after MeoCursor yields: Escape → ⌘L → ⌘A → paste → Return.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            activateCursor(app)
+            postKey(0x35) // Escape
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                activateCursor(app)
+                postKey(0x25, flags: [.maskCommand]) // ⌘L
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) {
+                    activateCursor(app)
+                    postKey(0x00, flags: [.maskCommand]) // ⌘A — replace any draft/chips
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+                        pasteViaClipboard(trimmed)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) {
+                            activateCursor(app)
+                            postKey(0x24) // Return — send in Cursor chat/agent
+                        }
+                    }
+                }
+            }
+        }
+        return result
     }
 
     // MARK: - AI input focus
@@ -82,6 +119,21 @@ enum CursorWindowFocuser {
             postKey(0x25, flags: [.maskCommand]) // ⌘L  (kVK_ANSI_L)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
                 activateCursor(app)
+            }
+        }
+    }
+
+    private static func pasteViaClipboard(_ string: String) {
+        let pb = NSPasteboard.general
+        let previous = pb.string(forType: .string)
+        pb.clearContents()
+        pb.setString(string, forType: .string)
+        postKey(0x09, flags: [.maskCommand]) // ⌘V
+        // Restore prior clipboard after Cursor has consumed the paste.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+            if let previous {
+                pb.clearContents()
+                pb.setString(previous, forType: .string)
             }
         }
     }

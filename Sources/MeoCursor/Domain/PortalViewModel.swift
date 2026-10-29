@@ -11,6 +11,8 @@ final class PortalViewModel {
     private let workQueue = DispatchQueue(label: "com.meetrice.meocursor.scan", qos: .utility)
     private var timer: DispatchSourceTimer?
     private var filteredProjectID: String?
+    /// Survives feed-filter toggle; used by the bottom prompt composer.
+    private var promptTargetProjectID: String?
     private var isScanning = false
     private var pendingRescan = false
 
@@ -47,20 +49,9 @@ final class PortalViewModel {
 
     /// Focus the matching Cursor IDE window, then filter the activity feed to that project.
     func selectProject(_ projectID: String) {
+        promptTargetProjectID = projectID
         let result = CursorWindowFocuser.focusWorkspace(label: projectID)
-        switch result {
-        case .focused(let title):
-            NSLog("[MeoCursor] focused Cursor window: %@", title)
-            lastFocusError = nil
-        case .needsAccessibility:
-            lastFocusError = "未获得辅助功能权限。请在系统设置中重新勾选 MeoCursor，然后完全退出再打开本应用。"
-        case .noCursor:
-            lastFocusError = "未找到 Cursor 进程"
-        case .noMatchingWindow:
-            lastFocusError = "未找到标题以「\(projectID)」开头的 Cursor 窗口"
-        case .failed:
-            lastFocusError = "切换窗口失败"
-        }
+        applyFocusResult(result, projectID: projectID)
         // First click: filter + focus. Same project again: clear filter (still re-focus IDE).
         if filteredProjectID == projectID {
             filteredProjectID = nil
@@ -74,7 +65,41 @@ final class PortalViewModel {
         }
     }
 
+    /// Send a prompt into the selected project's Cursor AI input (paste + Return).
+    @discardableResult
+    func sendPrompt(_ text: String) -> String? {
+        let target = promptTargetProjectID ?? filteredProjectID
+        guard let target, !target.isEmpty else {
+            lastFocusError = "请先在左侧点选一个项目"
+            return lastFocusError
+        }
+        promptTargetProjectID = target
+        let result = CursorWindowFocuser.sendPrompt(text, to: target)
+        applyFocusResult(result, projectID: target)
+        if case .focused = result {
+            lastFocusError = nil
+            return nil
+        }
+        return lastFocusError
+    }
+
     private(set) var lastFocusError: String?
+
+    private func applyFocusResult(_ result: CursorWindowFocuser.FocusResult, projectID: String) {
+        switch result {
+        case .focused(let title):
+            NSLog("[MeoCursor] focused Cursor window: %@", title)
+            lastFocusError = nil
+        case .needsAccessibility:
+            lastFocusError = "未获得辅助功能权限。请在系统设置中重新勾选 MeoCursor，然后完全退出再打开本应用。"
+        case .noCursor:
+            lastFocusError = "未找到 Cursor 进程"
+        case .noMatchingWindow:
+            lastFocusError = "未找到标题以「\(projectID)」开头的 Cursor 窗口"
+        case .failed:
+            lastFocusError = "操作失败"
+        }
+    }
 
     func revealInFinder(_ session: TranscriptSession) {
         NSWorkspace.shared.activateFileViewerSelecting([session.fileURL])
@@ -125,6 +150,7 @@ final class PortalViewModel {
                 filteredProjectID: filter,
                 showClosedSessions: showClosed
             )
+            fused.promptTargetProjectID = self.promptTargetProjectID
 
             let elapsed = Date().timeIntervalSince(started)
             let busyLabels = fused.projects

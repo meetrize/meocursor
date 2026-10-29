@@ -90,7 +90,8 @@ enum FusionEngine {
             presence: presence,
             lastScanAt: now,
             errorMessage: transcripts.scanError,
-            filteredProjectID: filteredProjectID
+            filteredProjectID: filteredProjectID,
+            promptTargetProjectID: nil
         )
     }
 
