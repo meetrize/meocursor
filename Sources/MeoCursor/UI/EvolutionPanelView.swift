@@ -22,6 +22,7 @@ final class EvolutionPanelView: NSView {
     private let fixedDoc = FlippedClipView()
     private let parsedDoc = FlippedClipView()
     private let parsedEmpty = NSTextField(wrappingLabelWithString: "")
+    private let sectionDivider = HorizontalSplitDivider()
     private let tipOverlay = EvolutionTipOverlay()
 
     private var fixedRows: [EvolutionRowView] = []
@@ -33,8 +34,11 @@ final class EvolutionPanelView: NSView {
     private var isWaiting = false
     private weak var tipOwner: EvolutionRowView?
     private var tipMouseInPanel: NSPoint?
-    /// Fraction of list area for fixed section (rest = parsed).
-    private var fixedRatio: CGFloat = 0.42
+
+    private static let toolbarH: CGFloat = 28
+    private static let sectionHeaderH: CGFloat = 18
+    private static let dividerH: CGFloat = 8
+    private static let minScrollH: CGFloat = 48
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -83,6 +87,13 @@ final class EvolutionPanelView: NSView {
         addSubview(fixedScroll)
         addSubview(parsedScroll)
 
+        sectionDivider.onDrag = { [weak self] y in self?.handleSectionDividerDrag(y) }
+        sectionDivider.onDragEnded = { [weak self] in
+            // Ratio already written during drag; keep final clamped value.
+            _ = self
+        }
+        addSubview(sectionDivider)
+
         parsedEmpty.font = Theme.bodyFont(size: 11)
         parsedEmpty.textColor = Theme.secondaryText
         addSubview(parsedEmpty)
@@ -107,7 +118,9 @@ final class EvolutionPanelView: NSView {
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = false
+        // Show scroller when content overflows; hide when it fits.
         scroll.autohidesScrollers = true
+        scroll.scrollerStyle = .overlay
         scroll.borderType = .noBorder
         scroll.documentView = document
     }
@@ -142,29 +155,66 @@ final class EvolutionPanelView: NSView {
 
         statusLabel.frame = NSRect(x: inset + 110, y: h - 22, width: max(40, x - inset - 118), height: 16)
 
-        let contentTop = h - 28
-        let headerH: CGFloat = 18
-        let usable = max(0, contentTop - 4)
-        let fixedBlock = max(72, floor(usable * fixedRatio))
-        let parsedBlock = max(72, usable - fixedBlock)
+        let sizes = sectionScrollHeights(bodyTop: h - Self.toolbarH)
+        let headerH = Self.sectionHeaderH
+        let divH = Self.dividerH
 
-        fixedHeader.frame = NSRect(x: inset, y: contentTop - headerH, width: w - inset * 2, height: headerH)
-        fixedScroll.frame = NSRect(
-            x: 0,
-            y: contentTop - fixedBlock,
-            width: w,
-            height: max(0, fixedBlock - headerH)
+        // Top → bottom (non-flipped: high y is top).
+        var cursor = h - Self.toolbarH
+        fixedHeader.frame = NSRect(x: inset, y: cursor - headerH, width: max(0, w - inset * 2), height: headerH)
+        cursor -= headerH
+        fixedScroll.frame = NSRect(x: 0, y: cursor - sizes.fixed, width: w, height: sizes.fixed)
+        cursor -= sizes.fixed
+        sectionDivider.frame = NSRect(x: 0, y: cursor - divH, width: w, height: divH)
+        cursor -= divH
+        parsedHeader.frame = NSRect(x: inset, y: cursor - headerH, width: max(0, w - inset * 2), height: headerH)
+        cursor -= headerH
+        parsedScroll.frame = NSRect(x: 0, y: 0, width: w, height: max(0, cursor))
+        parsedEmpty.frame = NSRect(
+            x: inset,
+            y: 8,
+            width: max(0, w - inset * 2),
+            height: max(40, cursor - 16)
         )
-
-        let parsedTop = contentTop - fixedBlock
-        parsedHeader.frame = NSRect(x: inset, y: parsedTop - headerH, width: w - inset * 2, height: headerH)
-        parsedScroll.frame = NSRect(x: 0, y: 0, width: w, height: max(0, parsedTop - headerH))
-        parsedEmpty.frame = NSRect(x: inset, y: 8, width: max(0, w - inset * 2), height: max(40, parsedTop - headerH - 16))
 
         relayout(rows: fixedRows, in: fixedDoc, scroll: fixedScroll)
         relayout(rows: parsedRows, in: parsedDoc, scroll: parsedScroll)
         layoutTipOverlay()
+        addSubview(sectionDivider, positioned: .above, relativeTo: nil)
         addSubview(tipOverlay, positioned: .above, relativeTo: nil)
+        window?.invalidateCursorRects(for: sectionDivider)
+    }
+
+    /// Heights of the two scroll viewports (not including section headers / divider).
+    private func sectionScrollHeights(bodyTop: CGFloat) -> (fixed: CGFloat, parsed: CGFloat) {
+        let headerH = Self.sectionHeaderH
+        let divH = Self.dividerH
+        let minS = Self.minScrollH
+        let inner = max(0, bodyTop - headerH * 2 - divH)
+        var fixed = floor(inner * Preferences.evolutionFixedSectionRatio)
+        fixed = min(max(fixed, minS), max(minS, inner - minS))
+        let parsed = max(minS, inner - fixed)
+        // Re-clamp fixed if parsed ate the min.
+        fixed = max(minS, inner - parsed)
+        return (fixed, parsed)
+    }
+
+    private func handleSectionDividerDrag(_ yInPanel: CGFloat) {
+        let bodyTop = bounds.height - Self.toolbarH
+        let headerH = Self.sectionHeaderH
+        let divH = Self.dividerH
+        let minS = Self.minScrollH
+        let inner = max(0, bodyTop - headerH * 2 - divH)
+        guard inner > minS * 2 else { return }
+
+        // Divider sits just below fixed scroll. Space above divider (excl. toolbar + fixed header)
+        // is the fixed scroll height.
+        let fixedScrollH = bodyTop - headerH - yInPanel - divH / 2
+        let clamped = min(max(fixedScrollH, minS), inner - minS)
+        Preferences.evolutionFixedSectionRatio = clamped / inner
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+        window?.invalidateCursorRects(for: sectionDivider)
     }
 
     func apply(state: EvolutionState) {

@@ -112,6 +112,15 @@ enum Preferences {
         set { defaults.set(Double(min(max(newValue, 72), 360)), forKey: Keys.composerPanelHeight) }
     }
 
+    /// Share of evolution list area for「固定提问」scroll (0.2…0.8); rest is「回答拆解」.
+    static var evolutionFixedSectionRatio: CGFloat {
+        get {
+            let v = defaults.double(forKey: Keys.evolutionFixedSectionRatio)
+            return v >= 0.2 && v <= 0.8 ? CGFloat(v) : 0.42
+        }
+        set { defaults.set(Double(min(max(newValue, 0.2), 0.8)), forKey: Keys.evolutionFixedSectionRatio) }
+    }
+
     private enum Keys {
         static let showClosed = "meocursor.showClosedProjectSessions"
         static let projectsRatio = "meocursor.projectsColumnRatio"
@@ -122,5 +131,6 @@ enum Preferences {
         static let evolutionRefreshAutoSend = "meocursor.evolutionRefreshAutoSend"
         static let evolutionPanelHeight = "meocursor.evolutionPanelHeight"
         static let composerPanelHeight = "meocursor.composerPanelHeight"
+        static let evolutionFixedSectionRatio = "meocursor.evolutionFixedSectionRatio"
     }
 }
