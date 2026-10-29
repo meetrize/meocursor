@@ -3,6 +3,8 @@ import Foundation
 /// In-memory cache of parsed suggestions + P2 wait-for-turn state.
 enum EvolutionStore {
     private static var parsedByProject: [String: [EvolutionSuggestion]] = [:]
+    /// Last assistant answer fingerprint we already auto-parsed (success or skip).
+    private static var autoParsedFingerprintByProject: [String: String] = [:]
     private static var wait: EvolutionWait?
     private static let lock = NSLock()
 
@@ -18,6 +20,18 @@ enum EvolutionStore {
         parsedByProject[projectID] = items
     }
 
+    static func lastAutoParsedFingerprint(for projectID: String) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return autoParsedFingerprintByProject[projectID]
+    }
+
+    static func setLastAutoParsedFingerprint(_ fingerprint: String, for projectID: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        autoParsedFingerprintByProject[projectID] = fingerprint
+    }
+
     /// Back-compat name used by older call sites.
     static func skillSuggestions(for projectID: String) -> [EvolutionSuggestion]? {
         parsedSuggestions(for: projectID)
@@ -31,6 +45,7 @@ enum EvolutionStore {
         lock.lock()
         defer { lock.unlock() }
         parsedByProject[projectID] = nil
+        autoParsedFingerprintByProject[projectID] = nil
     }
 
     static func currentWait() -> EvolutionWait? {
@@ -124,7 +139,7 @@ enum EvolutionPresenter {
         } else if !parsed.isEmpty {
             detail = "已拆解 \(parsed.count) 条"
         } else {
-            detail = "点固定提问 → 发送 → 解析回答"
+            detail = "点固定提问 → 发送 → 自动拆解"
         }
 
         let status: EvolutionPanelStatus
@@ -157,9 +172,40 @@ enum EvolutionPresenter {
             return (state(from: snapshot, parseError: err), err)
         }
         EvolutionStore.setParsedSuggestions(result.suggestions, for: context.projectID)
+        EvolutionStore.setLastAutoParsedFingerprint(
+            EvolutionPromptFactory.answerFingerprint(rawAnswer),
+            for: context.projectID
+        )
         EvolutionStore.clearWait()
         // Soft warning only matters when nothing usable was produced.
         return (state(from: snapshot), result.suggestions.isEmpty ? result.error : nil)
+    }
+
+    /// Watch every new assistant answer: if it matches fixed-ask output shape, parse into chips.
+    @discardableResult
+    static func autoParseIfFormattedAnswer(snapshot: PortalSnapshot) -> Bool {
+        guard let context = EvolutionContextBuilder.build(snapshot: snapshot) else { return false }
+        guard context.turnStatus != .streaming else { return false }
+        // Active wait path is owned by tickWait (status + baseline).
+        if EvolutionStore.isWaiting(for: context.projectID) { return false }
+
+        let raw = rawAnswerText(snapshot: snapshot, context: context)
+        guard !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        guard EvolutionPromptFactory.looksLikeListOrJSONAnswer(raw) else { return false }
+
+        let fingerprint = EvolutionPromptFactory.answerFingerprint(raw)
+        if EvolutionStore.lastAutoParsedFingerprint(for: context.projectID) == fingerprint {
+            return false
+        }
+
+        let result = EvolutionAnswerSplitter.split(raw)
+        // Ignore weak whole-answer fallback — only structured list/JSON.
+        let structured = result.suggestions.filter { $0.id != "parsed-whole" }
+        EvolutionStore.setLastAutoParsedFingerprint(fingerprint, for: context.projectID)
+        guard !structured.isEmpty else { return false }
+
+        EvolutionStore.setParsedSuggestions(structured, for: context.projectID)
+        return true
     }
 
     static func rawAnswerText(snapshot: PortalSnapshot, context: EvolutionContext) -> String {
@@ -241,6 +287,7 @@ enum EvolutionPresenter {
             return .failed(err)
         }
         EvolutionStore.setParsedSuggestions(result.suggestions, for: context.projectID)
+        EvolutionStore.setLastAutoParsedFingerprint(fingerprint, for: context.projectID)
         EvolutionStore.clearWait()
         return .parsed(state(from: snapshot))
     }

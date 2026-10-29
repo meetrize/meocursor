@@ -217,25 +217,12 @@ final class ActivityFeedView: NSView {
         }
 
         processEvolutionWait(snapshot)
-        refreshEvolutionPanel()
-
-        // Soft auto-parse when latest answer looks list/JSON shaped and we have no cache.
-        if EvolutionStore.currentWait() == nil,
-           let target,
-           EvolutionStore.parsedSuggestions(for: target) == nil,
-           let ctx = EvolutionContextBuilder.build(snapshot: snapshot),
-           ctx.turnStatus != .streaming {
-            let raw = EvolutionPresenter.rawAnswerText(snapshot: snapshot, context: ctx)
-            if EvolutionFixedPrompts.looksLikeFixedPrompt(ctx.lastPrompt)
-                || EvolutionPromptFactory.looksLikeListOrJSONAnswer(raw) {
-                let parsed = EvolutionAnswerSplitter.split(raw)
-                if !parsed.suggestions.isEmpty {
-                    EvolutionStore.setParsedSuggestions(parsed.suggestions, for: target)
-                    parseError = nil
-                    refreshEvolutionPanel()
-                }
-            }
+        // Monitor every new assistant answer: auto-split when it matches fixed-ask format.
+        if EvolutionPresenter.autoParseIfFormattedAnswer(snapshot: snapshot) {
+            parseError = nil
+            metaFilled = false
         }
+        refreshEvolutionPanel()
 
         if rows.isEmpty {
             emptyLabel.isHidden = false
@@ -343,7 +330,7 @@ final class ActivityFeedView: NSView {
             parseError = msg
         case .timedOut:
             metaFilled = false
-            parseError = "等待超时（\(Int(MCConfig.evolutionWaitTimeout / 60)) 分钟），可点「解析回答」或重新刷新"
+            parseError = "等待超时（\(Int(MCConfig.evolutionWaitTimeout / 60)) 分钟）；回答到位后会自动拆解，也可点「解析回答」"
         }
     }
 

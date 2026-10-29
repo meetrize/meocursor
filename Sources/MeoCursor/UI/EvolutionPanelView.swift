@@ -16,7 +16,7 @@ final class EvolutionPanelView: NSView {
     private let autoSendButton = NSButton(checkboxWithTitle: "建议即发", target: nil, action: nil)
 
     private let fixedHeader = NSTextField(labelWithString: "① 固定提问")
-    private let parsedHeader = NSTextField(labelWithString: "② 回答拆解（解析后可点选填入）")
+    private let parsedHeader = NSTextField(labelWithString: "② 回答拆解（符合格式时自动解析）")
     private let fixedScroll = NSScrollView()
     private let parsedScroll = NSScrollView()
     private let fixedDoc = FlippedClipView()
@@ -139,9 +139,9 @@ final class EvolutionPanelView: NSView {
         let inset: CGFloat = 12
         titleLabel.frame = NSRect(x: inset, y: h - 22, width: 110, height: 16)
 
-        parseButton.sizeToFit()
         refreshSendButton.sizeToFit()
         autoSendButton.sizeToFit()
+        parseButton.sizeToFit()
         let btnH: CGFloat = 20
         var x = w - inset
         let topY = h - 24
@@ -153,10 +153,6 @@ final class EvolutionPanelView: NSView {
         let rsW = refreshSendButton.fittingSize.width
         x -= rsW
         refreshSendButton.frame = NSRect(x: x, y: topY, width: rsW, height: btnH)
-        x -= 8
-        let parseW = max(56, parseButton.frame.width)
-        x -= parseW
-        parseButton.frame = NSRect(x: x, y: topY, width: parseW, height: btnH)
 
         statusLabel.frame = NSRect(x: inset + 110, y: h - 22, width: max(40, x - inset - 118), height: 16)
 
@@ -172,7 +168,22 @@ final class EvolutionPanelView: NSView {
         cursor -= sizes.fixed
         sectionDivider.frame = NSRect(x: 0, y: cursor - divH, width: w, height: divH)
         cursor -= divH
-        parsedHeader.frame = NSRect(x: inset, y: cursor - headerH, width: max(0, w - inset * 2), height: headerH)
+
+        // 「解析回答」 sits on the right of the 回答拆解 section header.
+        let parseW = max(56, parseButton.fittingSize.width)
+        let parsedHeaderY = cursor - headerH
+        parseButton.frame = NSRect(
+            x: w - inset - parseW,
+            y: parsedHeaderY + (headerH - btnH) / 2,
+            width: parseW,
+            height: btnH
+        )
+        parsedHeader.frame = NSRect(
+            x: inset,
+            y: parsedHeaderY,
+            width: max(0, w - inset * 2 - parseW - 8),
+            height: headerH
+        )
         cursor -= headerH
         parsedScroll.frame = NSRect(x: 0, y: 0, width: w, height: max(0, cursor))
         parsedEmpty.frame = NSRect(
@@ -335,15 +346,15 @@ final class EvolutionPanelView: NSView {
         case .needProject:
             return "先在左侧点选项目，再点上方固定提问。"
         case .waiting:
-            return "已发送固定提问，等待 Cursor 结束后将自动拆解；也可手动点「解析回答」。"
+            return "已发送固定提问，等待 Cursor 结束后将自动拆解；也可手动点右侧「解析回答」。"
         case .metaFilled:
-            return "提问已填入下方输入框。发送后等回答结束，再点「解析回答」。"
+            return "提问已填入下方输入框。发送后等回答结束会自动拆解；也可手动点「解析回答」。"
         case .parseFailed(let msg):
             return "解析失败：\(msg)。可换一条固定提问重试，或检查回答是否含编号列表 / JSON。"
         case .busy:
-            return "对话进行中…结束后点「解析回答」。"
+            return "对话进行中…结束后若回答符合格式将自动拆解。"
         default:
-            return "发送上方「固定提问」后，把 Cursor 的建议拆成可点选提示词列表。"
+            return "发送上方「固定提问」后，符合格式的回答会自动拆成可点选提示词；也可手动点「解析回答」。"
         }
     }
 
