@@ -67,7 +67,11 @@ final class PortalViewModel {
         } else {
             filteredProjectID = projectID
         }
-        scanNow()
+        // Defer portal redraw so AppKit UI churn doesn't fight Cursor for key window
+        // while the AI composer is being focused.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { [weak self] in
+            self?.scanNow()
+        }
     }
 
     private(set) var lastFocusError: String?

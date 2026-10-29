@@ -3,11 +3,7 @@ import ApplicationServices
 import CoreGraphics
 
 /// Raises the Cursor IDE window whose title matches a workspace label (`meonote - …`),
-/// then tries to move keyboard focus into the AI / Agent input.
-///
-/// Cursor's Electron UI rarely exposes a real AXTextArea for the composer, so we:
-/// 1) click near the bottom of the window (where the agent input usually sits), then
-/// 2) send ⌘L (Cursor's default "focus chat/agent input" shortcut).
+/// then focuses the AI / Agent input via ⌘L (reliable across project layouts).
 enum CursorWindowFocuser {
     static let cursorBundleID = "com.todesktop.230313mzl4w4u92"
 
@@ -56,13 +52,13 @@ enum CursorWindowFocuser {
         AXUIElementSetAttributeValue(best.0, kAXMainAttribute as CFString, kCFBooleanTrue)
         AXUIElementSetAttributeValue(best.0, kAXFocusedAttribute as CFString, kCFBooleanTrue)
         AXUIElementSetAttributeValue(appElement, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
-        app.activate(options: [.activateAllWindows])
+        activateCursor(app)
 
         if Preferences.focusAIInputAfterSwitch {
-            // Wait for Cursor to become key before injecting click / keystrokes.
-            let title = best.1
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) {
-                focusAIInput(inApp: app, windowTitle: title)
+            // Wait until MeoCursor's mouse-up / card handler fully settles, otherwise
+            // macOS hands activation back and the composer caret flashes then vanishes.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                focusAIInput(inApp: app)
             }
         }
 
@@ -71,86 +67,42 @@ enum CursorWindowFocuser {
 
     // MARK: - AI input focus
 
-    /// Best-effort: bottom click + ⌘L (and ⌘I as light fallback).
-    private static func focusAIInput(inApp app: NSRunningApplication, windowTitle: String) {
-        if !(app.isActive || NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier) {
+    /// Focus Chat/Agent input via ⌘L.
+    ///
+    /// Coordinate clicks and the command palette are layout-/race-sensitive across
+    /// workspaces. ⌘L is Cursor's own shortcut and reliably lands in the AI box for
+    /// every project window (may attach a terminal/@zsh chip — acceptable tradeoff).
+    private static func focusAIInput(inApp app: NSRunningApplication) {
+        activateCursor(app)
+
+        // Clear any leftover palette / modal first.
+        postKey(0x35) // Escape
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+            activateCursor(app)
+            postKey(0x25, flags: [.maskCommand]) // ⌘L  (kVK_ANSI_L)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                activateCursor(app)
+            }
+        }
+    }
+
+    /// Cooperative activation (macOS 14+) so Cursor can stay key after we hand off.
+    private static func activateCursor(_ app: NSRunningApplication) {
+        if #available(macOS 14.0, *) {
+            NSApp.yieldActivation(to: app)
+            app.activate(from: .current)
+        } else {
             app.activate(options: [.activateAllWindows])
         }
-
-        if let frame = cgWindowFrame(pid: app.processIdentifier, titleHint: windowTitle) {
-            // Agent / chat composer is typically along the lower center of the window.
-            let x = frame.midX
-            let y = frame.maxY - max(36, frame.height * 0.06)
-            postLeftClick(at: CGPoint(x: x, y: y))
-        }
-
-        // ⌘L — Cursor default: focus Chat / Agent input
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-            postCommandKey(0x25) // kVK_ANSI_L
-        }
     }
 
-    private static func cgWindowFrame(pid: pid_t, titleHint: String) -> CGRect? {
-        let opts: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
-        guard let list = CGWindowListCopyWindowInfo(opts, kCGNullWindowID) as? [[String: Any]] else {
-            return nil
-        }
-        let hint = titleHint.lowercased()
-        var fallback: CGRect?
-        for info in list {
-            let ownerPID = info[kCGWindowOwnerPID as String] as? pid_t ?? 0
-            guard ownerPID == pid else { continue }
-            let layer = info[kCGWindowLayer as String] as? Int ?? 0
-            guard layer == 0 else { continue }
-            guard let bounds = info[kCGWindowBounds as String] as? [String: CGFloat] else { continue }
-            let rect = CGRect(
-                x: bounds["X"] ?? 0,
-                y: bounds["Y"] ?? 0,
-                width: bounds["Width"] ?? 0,
-                height: bounds["Height"] ?? 0
-            )
-            guard rect.width > 200, rect.height > 200 else { continue }
-            let title = (info[kCGWindowName as String] as? String ?? "").lowercased()
-            if !title.isEmpty, (title == hint || hint.hasPrefix(title) || title.hasPrefix(String(hint.prefix(title.count)))) {
-                return rect
-            }
-            // Prefer title that shares the workspace prefix before " - "
-            if let dash = hint.firstIndex(of: "-") {
-                let prefix = hint[..<dash].trimmingCharacters(in: .whitespaces)
-                if !prefix.isEmpty, title.hasPrefix(prefix) {
-                    return rect
-                }
-            }
-            if fallback == nil { fallback = rect }
-        }
-        return fallback
-    }
-
-    private static func postLeftClick(at point: CGPoint) {
-        guard let down = CGEvent(
-            mouseEventSource: nil,
-            mouseType: .leftMouseDown,
-            mouseCursorPosition: point,
-            mouseButton: .left
-        ),
-            let up = CGEvent(
-                mouseEventSource: nil,
-                mouseType: .leftMouseUp,
-                mouseCursorPosition: point,
-                mouseButton: .left
-            )
-        else { return }
-        down.post(tap: .cghidEventTap)
-        up.post(tap: .cghidEventTap)
-    }
-
-    private static func postCommandKey(_ keyCode: CGKeyCode) {
+    private static func postKey(_ keyCode: CGKeyCode, flags: CGEventFlags = []) {
         let source = CGEventSource(stateID: .hidSystemState)
         guard let down = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false)
         else { return }
-        down.flags = .maskCommand
-        up.flags = .maskCommand
+        down.flags = flags
+        up.flags = flags
         down.post(tap: .cghidEventTap)
         up.post(tap: .cghidEventTap)
     }

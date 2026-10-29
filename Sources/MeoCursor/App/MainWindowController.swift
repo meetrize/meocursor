@@ -44,12 +44,16 @@ final class MainWindowController: NSWindowController {
         window.contentView = root
 
         root.projects.onSelectProject = { [weak self] id in
-            guard let self else { return }
-            self.viewModel.selectProject(id)
-            if let err = self.viewModel.lastFocusError {
-                var snap = self.viewModel.snapshot
-                snap.errorMessage = err
-                self.portalView.apply(snap)
+            // Leave the card mouse-up on the next runloop turn so MeoCursor does not
+            // reclaim activation after we hand off to Cursor.
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.viewModel.selectProject(id)
+                if let err = self.viewModel.lastFocusError {
+                    var snap = self.viewModel.snapshot
+                    snap.errorMessage = err
+                    self.portalView.apply(snap)
+                }
             }
         }
         root.activity.onReveal = { [weak self] session in
