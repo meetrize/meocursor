@@ -12,7 +12,7 @@ final class PortalRootView: NSView {
 
     private static let minProjectsWidth: CGFloat = 260
     private static let minActivityWidth: CGFloat = 320
-    private static let dividerHitWidth: CGFloat = 6
+    private static let dividerHitWidth: CGFloat = 8
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -114,11 +114,16 @@ private final class SplitDividerView: NSView {
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        wantsLayer = false
+        // Opaque-enough so AppKit doesn't treat us as "window background".
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.clear.cgColor
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    /// Window has `isMovableByWindowBackground`; without this, drag moves the window.
+    override var mouseDownCanMoveWindow: Bool { false }
 
     override func resetCursorRects() {
         addCursorRect(bounds, cursor: .resizeLeftRight)
@@ -131,16 +136,33 @@ private final class SplitDividerView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        guard let window else {
+            emitDrag(event)
+            return
+        }
+        // Modal tracking so window-background move cannot steal the gesture.
+        window.disableCursorRects()
+        NSCursor.resizeLeftRight.set()
         emitDrag(event)
-    }
 
-    override func mouseDragged(with event: NSEvent) {
-        emitDrag(event)
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        emitDrag(event)
-        onDragEnded?()
+        var tracking = true
+        while tracking {
+            guard let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) else {
+                break
+            }
+            switch next.type {
+            case .leftMouseDragged:
+                emitDrag(next)
+            case .leftMouseUp:
+                emitDrag(next)
+                onDragEnded?()
+                tracking = false
+            default:
+                break
+            }
+        }
+        window.enableCursorRects()
+        window.invalidateCursorRects(for: self)
     }
 
     private func emitDrag(_ event: NSEvent) {
