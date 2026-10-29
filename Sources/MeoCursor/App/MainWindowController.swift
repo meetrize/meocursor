@@ -1,0 +1,101 @@
+import AppKit
+
+final class MainWindowController: NSWindowController {
+    private let viewModel = PortalViewModel()
+    private var portalView: PortalRootView!
+
+    convenience init() {
+        let contentRect = NSRect(x: 0, y: 0, width: 1280, height: 800)
+        let style: NSWindow.StyleMask = [
+            .titled,
+            .closable,
+            .miniaturizable,
+            .resizable,
+            .fullSizeContentView,
+        ]
+        let window = NSWindow(
+            contentRect: contentRect,
+            styleMask: style,
+            backing: .buffered,
+            defer: false
+        )
+        window.title = "MeoCursor"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isMovableByWindowBackground = true
+        window.backgroundColor = Theme.background
+        window.minSize = NSSize(width: 960, height: 600)
+        window.collectionBehavior.insert(.fullScreenPrimary)
+        window.isReleasedWhenClosed = false
+        window.toolbar = nil
+        window.setFrameAutosaveName("MeoCursor.MainPortal")
+
+        self.init(window: window)
+
+        let root = PortalRootView(frame: contentRect)
+        root.translatesAutoresizingMaskIntoConstraints = true
+        root.autoresizingMask = [.width, .height]
+        portalView = root
+        window.contentView = root
+
+        root.projects.onSelectProject = { [weak self] id in
+            guard let self else { return }
+            self.viewModel.selectProject(id)
+            if let err = self.viewModel.lastFocusError {
+                var snap = self.viewModel.snapshot
+                snap.errorMessage = err
+                self.portalView.apply(snap)
+            }
+        }
+        root.activity.onReveal = { [weak self] session in
+            self?.viewModel.revealInFinder(session)
+        }
+        root.activity.onClearFilter = { [weak self] in
+            self?.viewModel.clearFilter()
+        }
+
+        viewModel.onChange = { [weak self] snapshot in
+            DispatchQueue.main.async {
+                self?.portalView.apply(snapshot)
+            }
+        }
+
+        restoreOrCenter(window)
+    }
+
+    func startMonitoring() {
+        viewModel.start()
+        portalView.apply(viewModel.snapshot)
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    func stopMonitoring() {
+        viewModel.stop()
+    }
+
+    @objc func menuRefresh(_ sender: Any?) {
+        viewModel.forceScan()
+    }
+
+    private func restoreOrCenter(_ window: NSWindow) {
+        // Avoid restoring a zero / off-screen frame from a bad autosave.
+        if window.setFrameUsingName("MeoCursor.MainPortal") {
+            let frame = window.frame
+            let visible = NSScreen.screens.map(\.visibleFrame).first { $0.intersects(frame) }
+            if frame.width >= 400, frame.height >= 300, visible != nil {
+                return
+            }
+        }
+        window.setFrame(NSRect(x: 0, y: 0, width: 1280, height: 800), display: false)
+        if let screen = NSScreen.main {
+            let visible = screen.visibleFrame
+            let size = window.frame.size
+            window.setFrameOrigin(NSPoint(
+                x: visible.midX - size.width / 2,
+                y: visible.midY - size.height / 2
+            ))
+        } else {
+            window.center()
+        }
+    }
+}

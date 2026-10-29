@@ -1,0 +1,130 @@
+import Foundation
+
+enum ProjectActivity: Equatable {
+    case busy(reason: BusyReason)
+    case stale
+    case idle
+
+    var isBusy: Bool {
+        if case .busy = self { return true }
+        return false
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .busy: return "BUSY"
+        case .stale: return "STALE"
+        case .idle: return "IDLE"
+        }
+    }
+}
+
+enum BusyReason: Equatable {
+    case agentExec
+    case transcriptGrowing
+    case both
+}
+
+struct CursorProject: Identifiable, Equatable {
+    var id: String
+    var label: String
+    var activity: ProjectActivity
+    var openHostRoles: Set<String>
+    var sessionCount: Int
+    var lastActivityAt: Date?
+}
+
+enum TurnStatus: Equatable {
+    case streaming
+    case ended
+    case idleUnknown
+
+    var shortLabel: String {
+        switch self {
+        case .streaming: return "streaming"
+        case .ended: return "ended"
+        case .idleUnknown: return "idle"
+        }
+    }
+}
+
+struct TranscriptSession: Identifiable, Equatable {
+    var id: String
+    var projectLabel: String
+    var projectSlug: String
+    var fileURL: URL
+    var byteSize: Int64
+    var modifiedAt: Date
+    var turnStatus: TurnStatus
+    var endedStatus: String?
+    /// True when the owning workspace is not among currently open Cursor projects.
+    var projectCurrentlyOpen: Bool
+    /// Latest user prompt (full, cleaned). Empty if unavailable.
+    var lastPrompt: String = ""
+    /// Latest assistant text answer (full, cleaned). Empty if unavailable.
+    var lastAnswer: String = ""
+}
+
+struct PortalKPI: Equatable {
+    var projectCount: Int
+    var busyCount: Int
+    var staleCount: Int
+    var sessionCount: Int
+    var refreshInterval: TimeInterval
+    var liveOK: Bool
+}
+
+enum CursorPresence: Equatable {
+    case notRunning
+    case runningNoWorkspace
+    case running(projects: Int)
+}
+
+struct PortalSnapshot: Equatable {
+    var projects: [CursorProject]
+    var feed: [TranscriptSession]
+    var kpi: PortalKPI
+    var presence: CursorPresence
+    var lastScanAt: Date
+    var errorMessage: String?
+    var filteredProjectID: String?
+
+    static func empty(now: Date, error: String? = nil) -> PortalSnapshot {
+        PortalSnapshot(
+            projects: [],
+            feed: [],
+            kpi: PortalKPI(
+                projectCount: 0,
+                busyCount: 0,
+                staleCount: 0,
+                sessionCount: 0,
+                refreshInterval: MCConfig.refreshInterval,
+                liveOK: error == nil
+            ),
+            presence: .notRunning,
+            lastScanAt: now,
+            errorMessage: error,
+            filteredProjectID: nil
+        )
+    }
+}
+
+struct WorkspaceProcessSnapshot: Equatable {
+    /// label → roles (user / retrieval / agent-exec / …)
+    var rolesByLabel: [String: Set<String>]
+    var cursorProcessDetected: Bool
+}
+
+struct FileSample: Equatable {
+    var size: Int64
+    var mtime: Date
+    var sampledAt: Date
+}
+
+struct TranscriptIndexSnapshot: Equatable {
+    var sessions: [TranscriptSession]
+    /// project label → sessions belonging to that project (by display label)
+    var sessionsByLabel: [String: [TranscriptSession]]
+    var growingLabels: Set<String>
+    var scanError: String?
+}

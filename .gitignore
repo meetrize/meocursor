@@ -1,0 +1,40 @@
+# Xcode / build
+build/
+DerivedData/
+*.xcuserdata
+*.xcworkspace/xcuserdata/
+xcuserdata/
+*.moved-aside
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+*.o
+*.swiftmodule
+*.swiftdoc
+
+# Generated project (recreate with Scripts/generate.sh)
+MeoCursor.xcodeproj/
+*.xcodeproj/
+*.xcworkspace/
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+*.swp
+*~
+
+# Secrets / local
+.env
+.env.*
+*.pem
+*.p12
+*.mobileprovision
+credentials.json
+
+# Local debug crumbs / logs
+/tmp/
+*.log
+meocursor-*.png
+meocursor-*.txt
