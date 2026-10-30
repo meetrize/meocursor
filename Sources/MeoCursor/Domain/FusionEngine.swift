@@ -10,10 +10,13 @@ enum FusionEngine {
     ) -> PortalSnapshot {
         let openLabels = Set(process.rolesByLabel.keys)
         var projects: [CursorProject] = []
+        var signalLines: [String] = []
 
+        // Independent per-project fusion — never share Busy across labels.
         for label in openLabels.sorted() {
             let roles = process.rolesByLabel[label] ?? []
             let hasAgentExec = roles.contains("agent-exec")
+            let hasUserHost = roles.contains("user")
             let labelSessions = transcripts.sessionsByLabel[label] ?? []
             let lastActivity = labelSessions.map(\.modifiedAt).max()
 
@@ -21,35 +24,84 @@ enum FusionEngine {
             // `turn_ended` must not keep the card Busy after a newer chat finished.
             let newest = labelSessions.max(by: { $0.modifiedAt < $1.modifiedAt })
             let newestAge = newest.map { now.timeIntervalSince($0.modifiedAt) } ?? .infinity
+            let confirmedEnded = newest?.turnStatus == .ended
             let newestStreaming =
                 newestAge <= MCConfig.activeTurnWindow
                 && (newest?.turnStatus == .streaming)
+
             // Growth / side labels are already gated in TranscriptIndexer so that
-            // soft-ended assistant tails + idle background terminals do not stick Busy.
+            // soft-quiet assistant tails + idle background terminals do not stick Busy.
             let sideOrGrowthBusy = transcripts.growingLabels.contains(label)
+
+            // agent-exec is always alive for open workspaces — never Busy alone.
+            // Combine with a recent *non-ended* newest transcript:
+            //  - user tail → long await (model may not flush for minutes)
+            //  - soft-quiet assistant → tool/think gap window
+            //  - streaming → already covered by newestStreaming; keep as belt-and-suspenders
+            let agentExecSupportBusy: Bool = {
+                guard hasAgentExec, let newest, !confirmedEnded else { return false }
+                let kind = newest.lastLineKind
+                if kind == "user" {
+                    return newestAge <= MCConfig.userAwaitExecWindow
+                }
+                if kind == "assistant" {
+                    // streaming or soft-quiet idleUnknown
+                    return newestAge <= MCConfig.agentExecSupportWindow
+                        && (newest.turnStatus == .streaming || newest.turnStatus == .idleUnknown)
+                }
+                // Unknown / other kinds: only while Indexer still says streaming.
+                return newest.turnStatus == .streaming
+                    && newestAge <= MCConfig.agentExecSupportWindow
+            }()
+
+            // No transcript yet (brand-new chat folder) but hosts are up — side
+            // growth already covers parentless; here reinforce empty+agent-exec briefly
+            // only when growth already flagged (avoid perpetual Busy on empty projects).
+            let emptyProjectWarmup = labelSessions.isEmpty && sideOrGrowthBusy
 
             let newestEndedRecently: Bool = {
                 guard let newest, newest.turnStatus == .ended else { return false }
                 return newestAge < MCConfig.staleWindow
             }()
-            // Prefer the newest session's mtime for STALE so an older chat's touch
-            // doesn't keep a finished project in「刚停」while another project is active.
             let recentWrite = newestAge < MCConfig.staleWindow
 
-            // NOTE (2026-10 Cursor): extension-host role=agent-exec stays alive for every
-            // open workspace, even when idle. Do NOT treat hasAgentExec alone as Busy.
-            // Busy = newest session streaming, optionally reinforced by growth labels.
             let activity: ProjectActivity
-            if newestStreaming || sideOrGrowthBusy {
-                let reason: BusyReason = hasAgentExec ? .both : .transcriptGrowing
+            var reasonTag = "idle"
+            if newestStreaming || sideOrGrowthBusy || agentExecSupportBusy || emptyProjectWarmup {
+                let reason: BusyReason
+                if (newestStreaming || sideOrGrowthBusy) && hasAgentExec {
+                    reason = .both
+                    reasonTag = newestStreaming ? "stream+exec" : "growth+exec"
+                } else if agentExecSupportBusy && !(newestStreaming || sideOrGrowthBusy) {
+                    reason = .agentExec
+                    reasonTag = "exec+openTurn"
+                } else {
+                    reason = .transcriptGrowing
+                    reasonTag = newestStreaming ? "stream" : "growth"
+                }
                 activity = .busy(reason: reason)
-            } else if newestEndedRecently || (recentWrite && newest?.turnStatus == .ended) {
+            } else if newestEndedRecently || (recentWrite && confirmedEnded) {
                 activity = .stale
+                reasonTag = "stale-ended"
             } else if recentWrite && newest?.turnStatus == .idleUnknown {
                 activity = .stale
+                reasonTag = "stale-quiet"
             } else {
                 activity = .idle
+                reasonTag = confirmedEnded ? "idle-ended" : "idle"
             }
+
+            let kind = newest.map { "\($0.turnStatus.shortLabel)" } ?? "none"
+            signalLines.append(
+                "\(label)\t\(activity.shortLabel)\t\(reasonTag)"
+                    + "\tage=\(newestAge.isFinite ? String(Int(newestAge)) : "-")s"
+                    + "\tturn=\(kind)"
+                    + "\texec=\(hasAgentExec ? 1 : 0)"
+                    + "\tuser=\(hasUserHost ? 1 : 0)"
+                    + "\tgrowth=\(sideOrGrowthBusy ? 1 : 0)"
+                    + "\tsessions=\(labelSessions.count)"
+                    + "\troles=\(roles.sorted().joined(separator: "+"))"
+            )
 
             projects.append(
                 CursorProject(
@@ -95,6 +147,8 @@ enum FusionEngine {
             limit: MCConfig.maxHistoricalProjects
         )
 
+        writeSignalCrumb(signalLines)
+
         let liveOK = transcripts.scanError == nil
         return PortalSnapshot(
             projects: projects,
@@ -114,6 +168,13 @@ enum FusionEngine {
             filteredProjectID: filteredProjectID,
             promptTargetProjectID: nil
         )
+    }
+
+    private static func writeSignalCrumb(_ lines: [String]) {
+        let header = "label\tactivity\treason\tage\tturn\texec\tuser\tgrowth\tsessions\troles\n"
+        let body = lines.isEmpty ? "(no open projects)\n" : lines.joined(separator: "\n") + "\n"
+        let url = URL(fileURLWithPath: "/tmp/meocursor-project-signals.txt")
+        try? (header + body).write(to: url, atomically: true, encoding: .utf8)
     }
 
     private static func rank(_ activity: ProjectActivity) -> Int {

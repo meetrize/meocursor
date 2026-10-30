@@ -2,6 +2,8 @@ import Foundation
 
 final class TranscriptIndexer {
     private var samples: [String: FileSample] = [:] // path → last sample
+    /// Guards `samples` when side-channel probes run via `concurrentPerform`.
+    private let sampleLock = NSLock()
     private let clock: Clock
 
     init(clock: Clock = SystemClock()) {
@@ -10,7 +12,21 @@ final class TranscriptIndexer {
 
     /// Drop growth baselines so the next snapshot re-evaluates Busy from current file state.
     func resetSamples() {
+        sampleLock.lock()
         samples.removeAll(keepingCapacity: true)
+        sampleLock.unlock()
+    }
+
+    private func sample(for key: String) -> FileSample? {
+        sampleLock.lock()
+        defer { sampleLock.unlock() }
+        return samples[key]
+    }
+
+    private func setSample(_ sample: FileSample, for key: String) {
+        sampleLock.lock()
+        samples[key] = sample
+        sampleLock.unlock()
     }
 
     func snapshot(openLabels: Set<String>, now: Date = Date()) -> TranscriptIndexSnapshot {
@@ -55,12 +71,20 @@ final class TranscriptIndexer {
 
         // Side-channel activity (tools / terminals / AgentStores / parentless sessions)
         // — earlier Busy than transcript flush; sustains Busy after premature turn_ended.
+        // Probe open + transcript slugs concurrently — each project is independent.
         var sideHotBySlug: [String: String] = [:] // slug → reason tag
-        let slugsToProbe = Set(bySlug.keys).union(openProjectSlugs(root: root, openLabels: openLabels))
-        for slug in slugsToProbe {
-            let projectDir = root.appendingPathComponent(slug, isDirectory: true)
-            if let reason = sideActivityReason(projectDir: projectDir, now: now) {
+        let slugsToProbe = Array(
+            Set(bySlug.keys).union(openProjectSlugs(root: root, openLabels: openLabels))
+        ).sorted()
+        if !slugsToProbe.isEmpty {
+            let sideLock = NSLock()
+            DispatchQueue.concurrentPerform(iterations: slugsToProbe.count) { idx in
+                let slug = slugsToProbe[idx]
+                let projectDir = root.appendingPathComponent(slug, isDirectory: true)
+                guard let reason = sideActivityReason(projectDir: projectDir, now: now) else { return }
+                sideLock.lock()
                 sideHotBySlug[slug] = reason
+                sideLock.unlock()
             }
         }
 
@@ -75,7 +99,7 @@ final class TranscriptIndexer {
 
             for entry in limited {
                 let pathKey = entry.url.path
-                let prev = samples[pathKey]
+                let prev = sample(for: pathKey)
 
                 let age = now.timeIntervalSince(entry.mtime)
                 let tail = TranscriptTailReader.inspect(url: entry.url)
@@ -89,11 +113,13 @@ final class TranscriptIndexer {
 
                 // --- Busy signals ---
                 //
-                // Soft-ended: complete assistant tail that has been *quiet* long enough.
-                // Do NOT soft-end merely because the last complete line is assistant —
+                // Soft-quiet: complete assistant tail quiet long enough that *transcript
+                // growth alone* should not keep Busy. This is NOT a real turn_ended —
+                // FusionEngine may still mark Busy via agent-exec + open turn support.
+                // Do NOT soft-quiet merely because the last complete line is assistant —
                 // streaming chats emit many complete assistant rows; on first launch
                 // there is also no size delta yet, which previously forced Idle mid-chat.
-                let softEndedAssistant =
+                let softQuietAssistant =
                     inspectOK
                     && !tail.sawTurnEnded
                     && !incomplete
@@ -105,44 +131,49 @@ final class TranscriptIndexer {
                 let recentAssistant =
                     inspectOK
                     && !tail.sawTurnEnded
-                    && !softEndedAssistant
+                    && !softQuietAssistant
                     && tail.lastLineKind == "assistant"
                     && age <= MCConfig.assistantSoftEndGrace
 
                 // Waiting for the model: last complete line is user.
+                // Use the long await window — Agent often writes nothing until first tokens.
                 let awaitingReply =
                     inspectOK
                     && !tail.sawTurnEnded
-                    && !softEndedAssistant
                     && tail.lastLineKind == "user"
-                    && age <= MCConfig.openTurnSoftWindow
+                    && age <= MCConfig.userAwaitExecWindow
+
+                // Side tools / terminals / stores can keep an otherwise-quiet assistant
+                // turn Busy past assistantSoftEndGrace (tool gaps without jsonl growth).
+                let sideSustainsOpen =
+                    sideHot
+                    && inspectOK
+                    && !tail.sawTurnEnded
+                    && !incomplete
+                    && (
+                        tail.lastLineKind == "user"
+                        || tail.lastLineKind == "assistant"
+                    )
+                    && age <= MCConfig.agentExecSupportWindow
 
                 let openTurn =
                     inspectOK
                     && !tail.sawTurnEnded
-                    && !softEndedAssistant
                     && (
                         awaitingReply
                         || recentAssistant
                         || incomplete
-                        // Side tools sustain user-wait or still-fresh assistant turns.
-                        || (sideHot && (
-                            tail.lastLineKind == "user"
-                            || recentAssistant
-                            || incomplete
-                        ))
+                        || sideSustainsOpen
                     )
 
                 let hotGrowth =
                     inspectOK
                     && !tail.sawTurnEnded
-                    && !softEndedAssistant
                     && delta
                     && age <= MCConfig.growingWindow
                 let catchUpGrowth =
                     inspectOK
                     && !tail.sawTurnEnded
-                    && !softEndedAssistant
                     && delta
                     && sampleGap >= MCConfig.catchUpSampleGap
                     && age <= MCConfig.activeTurnWindow
@@ -162,7 +193,9 @@ final class TranscriptIndexer {
                 let bufferingAfterEnd = tail.sawTurnEnded && incomplete
                 let justGrew = hotGrowth || catchUpGrowth || postEndedGrowth || bufferingAfterEnd
                 let growing: Bool
-                if softEndedAssistant {
+                if softQuietAssistant && !sideSustainsOpen {
+                    // Quiet complete assistant with no side heat — growth alone Idle;
+                    // Fusion may still Busy via agent-exec support.
                     growing = false
                 } else if tail.sawTurnEnded {
                     growing = postEndedGrowth || bufferingAfterEnd
@@ -173,21 +206,24 @@ final class TranscriptIndexer {
                 }
 
                 let nextEndedSize: Int64? = {
-                    if (tail.sawTurnEnded || softEndedAssistant) && !incomplete {
+                    // Only real turn_ended anchors size — soft-quiet must not freeze growth.
+                    if tail.sawTurnEnded && !incomplete {
                         return entry.size
                     }
-                    // Keep prior anchor while the next line is still buffering.
                     if tail.sawTurnEnded {
                         return endedAnchor ?? entry.size
                     }
                     return nil
                 }()
 
-                samples[pathKey] = FileSample(
-                    size: entry.size,
-                    mtime: entry.mtime,
-                    sampledAt: now,
-                    sizeAtTurnEnded: nextEndedSize
+                setSample(
+                    FileSample(
+                        size: entry.size,
+                        mtime: entry.mtime,
+                        sampledAt: now,
+                        sizeAtTurnEnded: nextEndedSize
+                    ),
+                    for: pathKey
                 )
 
                 if growing {
@@ -196,6 +232,8 @@ final class TranscriptIndexer {
                         let flags = [
                             openTurn ? "open" : nil,
                             recentAssistant ? "asst" : nil,
+                            softQuietAssistant ? "softQuiet" : nil,
+                            sideSustainsOpen ? "sideOpen" : nil,
                             hotGrowth ? "hot" : nil,
                             catchUpGrowth ? "catchup" : nil,
                             postEndedGrowth ? "pastEnded" : nil,
@@ -214,9 +252,9 @@ final class TranscriptIndexer {
                     justGrew: justGrew,
                     incomplete: incomplete,
                     age: age,
-                    sawEnded: softEndedAssistant || tail.sawTurnEnded,
+                    sawEnded: tail.sawTurnEnded,
                     inspectOK: inspectOK,
-                    softEndedAssistant: softEndedAssistant
+                    softQuietAssistant: softQuietAssistant && !sideSustainsOpen
                 )
 
                 let session = TranscriptSession(
@@ -228,6 +266,7 @@ final class TranscriptIndexer {
                     modifiedAt: entry.mtime,
                     turnStatus: turnStatus,
                     endedStatus: tail.endedStatus,
+                    lastLineKind: tail.lastLineKind,
                     projectCurrentlyOpen: openLabels.contains(label)
                 )
                 sessions.append(session)
@@ -244,7 +283,7 @@ final class TranscriptIndexer {
             let size = Int64(values?.fileSize ?? 0)
             let mtime = values?.contentModificationDate ?? .distantPast
             let pathKey = "sub:" + url.path
-            let prev = samples[pathKey]
+            let prev = sample(for: pathKey)
             let age = now.timeIntervalSince(mtime)
             let tail = TranscriptTailReader.inspect(url: url)
             let sizeGrew = prev.map { size > $0.size } ?? false
@@ -252,7 +291,7 @@ final class TranscriptIndexer {
             let delta = sizeGrew || mtimeGrew
             let incomplete = tail.hasIncompleteTrailer
             let inspectOK = tail.lastLineKind != "error" && tail.lastLineKind != "missing"
-            let softEnded =
+            let softQuiet =
                 inspectOK
                 && !tail.sawTurnEnded
                 && !incomplete
@@ -262,36 +301,43 @@ final class TranscriptIndexer {
             let recentAssistant =
                 inspectOK
                 && !tail.sawTurnEnded
-                && !softEnded
+                && !softQuiet
                 && tail.lastLineKind == "assistant"
                 && age <= MCConfig.assistantSoftEndGrace
+            let sideHot = sideHotBySlug[slug] != nil
+            let sideSustains =
+                sideHot
+                && inspectOK
+                && !tail.sawTurnEnded
+                && (tail.lastLineKind == "user" || tail.lastLineKind == "assistant")
+                && age <= MCConfig.agentExecSupportWindow
             let openTurn =
                 inspectOK
                 && !tail.sawTurnEnded
-                && !softEnded
                 && (
-                    (tail.lastLineKind == "user" && age <= MCConfig.openTurnSoftWindow)
+                    (tail.lastLineKind == "user" && age <= MCConfig.userAwaitExecWindow)
                     || recentAssistant
                     || incomplete
-                    || (sideHotBySlug[slug] != nil && (
-                        tail.lastLineKind == "user" || recentAssistant
-                    ))
+                    || sideSustains
                 )
             let hot =
-                (!softEnded && inspectOK && !tail.sawTurnEnded && delta && age <= MCConfig.growingWindow)
+                (inspectOK && !tail.sawTurnEnded && delta && age <= MCConfig.growingWindow)
                 || incomplete
                 || (tail.sawTurnEnded && incomplete)
-            samples[pathKey] = FileSample(
-                size: size,
-                mtime: mtime,
-                sampledAt: now,
-                sizeAtTurnEnded: (tail.sawTurnEnded || softEnded) && !incomplete ? size : prev?.sizeAtTurnEnded
+            setSample(
+                FileSample(
+                    size: size,
+                    mtime: mtime,
+                    sampledAt: now,
+                    sizeAtTurnEnded: tail.sawTurnEnded && !incomplete ? size : prev?.sizeAtTurnEnded
+                ),
+                for: pathKey
             )
-            if openTurn || hot {
+            if (openTurn || hot) && !(softQuiet && !sideSustains && !hot) {
                 growingLabels.insert(label)
                 if !growthHints.contains(where: { $0.hasPrefix("\(label):") }) {
                     growthHints.append(
-                        "\(label):subagent:age=\(Int(age))s:ended=\(tail.sawTurnEnded || softEnded ? 1 : 0):kind=\(tail.lastLineKind)"
+                        "\(label):subagent:age=\(Int(age))s:ended=\(tail.sawTurnEnded ? 1 : 0):kind=\(tail.lastLineKind)"
                     )
                 }
             }
@@ -348,14 +394,16 @@ final class TranscriptIndexer {
         age: TimeInterval,
         sawEnded: Bool,
         inspectOK: Bool,
-        softEndedAssistant: Bool
+        softQuietAssistant: Bool
     ) -> TurnStatus {
         if !inspectOK {
             // Don't invent an open turn from a decode failure (historical false-Busy).
             return .idleUnknown
         }
-        if softEndedAssistant {
-            return .ended
+        // Soft-quiet ≠ ended. Real `turn_ended` only. Fusion uses idleUnknown +
+        // agent-exec to keep mid-chat Busy across long tool/think gaps.
+        if softQuietAssistant {
+            return .idleUnknown
         }
         if sawEnded && !justGrew && !incomplete {
             return .ended
@@ -552,14 +600,17 @@ final class TranscriptIndexer {
         let size = Int64(values?.fileSize ?? 0)
         let mtime = values?.contentModificationDate ?? .distantPast
         let pathKey = "astore-wal:" + sessionID
-        let prev = samples[pathKey]
+        let prev = sample(for: pathKey)
         let grew = prev.map { size >= $0.size + MCConfig.agentStoreMinGrowthBytes } ?? false
         let age = now.timeIntervalSince(mtime)
-        samples[pathKey] = FileSample(
-            size: size,
-            mtime: mtime,
-            sampledAt: now,
-            sizeAtTurnEnded: nil
+        setSample(
+            FileSample(
+                size: size,
+                mtime: mtime,
+                sampledAt: now,
+                sizeAtTurnEnded: nil
+            ),
+            for: pathKey
         )
         guard requireGrowth else { return false }
         return grew && age <= MCConfig.agentStoreActivityWindow

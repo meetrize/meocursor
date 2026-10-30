@@ -11,25 +11,32 @@ enum MCConfig {
     static let staleWindow: TimeInterval = 8.0
     /// Quiet open turn after a **user** message (waiting for first assistant tokens)
     /// stays Busy this long.
-    static let openTurnSoftWindow: TimeInterval = 90
-    /// Complete `assistant` JSONL lines (no incomplete trailer) only count as soft-ended
+    static let openTurnSoftWindow: TimeInterval = 180
+    /// Complete `assistant` JSONL lines (no incomplete trailer) only count as soft-quiet
     /// after the file has been quiet this long. Streaming replies write many complete
     /// assistant rows; without this grace, a just-opened MeoCursor sees Idle mid-chat.
-    static let assistantSoftEndGrace: TimeInterval = 12
+    /// Soft-quiet ≠ `turn_ended` — Fusion may still mark Busy via agent-exec support.
+    static let assistantSoftEndGrace: TimeInterval = 25
+    /// Soft-quiet **assistant** tail + `agent-exec` → Busy this long (tool / think gaps).
+    /// `agent-exec` alone is NEVER Busy.
+    static let agentExecSupportWindow: TimeInterval = 10 * 60
+    /// Last complete line is **user** (model still answering) + `agent-exec` → Busy this long.
+    /// Long Agent turns often append nothing until the first assistant chunk / tool flush.
+    static let userAwaitExecWindow: TimeInterval = 45 * 60
     /// `agent-tools` writes within this window can sustain Busy during tool runs.
     /// Terminals are handled separately via running-command detection (not mere mtime).
-    static let sideActivityWindow: TimeInterval = 45
+    static let sideActivityWindow: TimeInterval = 60
     /// Terminal still looks running (see `terminalLooksRunning`) and file mtime is within
     /// this window → Busy. Long-idle background servers stop counting once mtime goes cold.
-    static let terminalRunningWindow: TimeInterval = 20
+    static let terminalRunningWindow: TimeInterval = 30
     /// Even with `status: running`, ignore terminals whose `started_at` is older than this
     /// unless the file is still being written (`terminalRunningWindow`). Prevents forever-Busy
     /// from background `npm start` / watchers after the chat ended.
     static let terminalFreshStartWindow: TimeInterval = 120
     /// AgentStores wal **size growth** window (mtime alone is useless: `sync.lock` heartbeats forever).
-    static let agentStoreActivityWindow: TimeInterval = 12
+    static let agentStoreActivityWindow: TimeInterval = 20
     /// Minimum wal byte growth between scans to count as AgentStore activity.
-    static let agentStoreMinGrowthBytes: Int64 = 4096
+    static let agentStoreMinGrowthBytes: Int64 = 2048
     /// Parentless `agent-transcripts/<uuid>/` (no `<uuid>.jsonl` yet) stays Busy this long.
     static let parentlessSessionWindow: TimeInterval = 180
     /// Sessions older than this are ignored for project Busy fusion (abandoned chats).

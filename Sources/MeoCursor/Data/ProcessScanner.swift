@@ -98,6 +98,7 @@ enum ProcessScanner {
         // Only care about extension-host workers.
         let isExtensionHost = strings.contains { $0.contains("extension-host") }
             || strings.contains { $0.hasPrefix(MCConfig.extensionHostRoleKey + "=") }
+            || strings.contains { $0.hasPrefix("VSCODE_PROCESS_TITLE=extension-host") }
         guard isExtensionHost else { return nil }
 
         var env = SafeCursorEnv()
@@ -108,18 +109,31 @@ enum ProcessScanner {
                 env.role = String(s.dropFirst(MCConfig.extensionHostRoleKey.count + 1))
             }
         }
-        if env.label == nil {
-            env = parseTitleFallback(strings) ?? env
+        // Title / argv fallback when env keys are missing (new window race, truncated env).
+        if env.label == nil || env.role == nil {
+            if let title = parseTitleFallback(strings) {
+                if env.label == nil { env.label = title.label }
+                if env.role == nil { env.role = title.role }
+            }
         }
-        guard env.label != nil else { return nil }
+        guard let label = env.label, !label.isEmpty else { return nil }
+        if env.role == nil { env.role = "unknown" }
+        // Drop accidental whitespace / window-index leftovers.
+        env.label = label.trimmingCharacters(in: .whitespacesAndNewlines)
         return env
     }
 
     private static func parseTitleFallback(_ strings: [String]) -> SafeCursorEnv? {
         for s in strings {
-            guard s.contains("extension-host") else { continue }
-            guard let roleOpen = s.range(of: "extension-host (") else { continue }
-            let afterRole = s[roleOpen.upperBound...]
+            let candidate: String
+            if s.hasPrefix("VSCODE_PROCESS_TITLE=") {
+                candidate = String(s.dropFirst("VSCODE_PROCESS_TITLE=".count))
+            } else {
+                candidate = s
+            }
+            guard candidate.contains("extension-host") else { continue }
+            guard let roleOpen = candidate.range(of: "extension-host (") else { continue }
+            let afterRole = candidate[roleOpen.upperBound...]
             guard let roleClose = afterRole.firstIndex(of: ")") else { continue }
             let role = String(afterRole[..<roleClose])
             var rest = afterRole[afterRole.index(after: roleClose)...]
@@ -152,11 +166,15 @@ enum ProcessScanner {
         var strings: [String] = []
         var index = 4
         var consecutiveNuls = 0
+        var sawLabel = false
+        var sawRole = false
+        var sawTitle = false
         while index < buffer.count {
             if buffer[index] == 0 {
                 consecutiveNuls += 1
                 index += 1
-                if consecutiveNuls > 2, strings.count > 2 { break }
+                // Don't stop too early — title / env can sit after argv padding.
+                if consecutiveNuls > 8, strings.count > 4 { break }
                 continue
             }
             consecutiveNuls = 0
@@ -167,14 +185,15 @@ enum ProcessScanner {
             let slice = buffer[start..<index]
             if let s = String(bytes: slice, encoding: .utf8), !s.isEmpty, !looksSecret(s) {
                 strings.append(s)
+                if s.hasPrefix(MCConfig.workspaceLabelKey + "=") { sawLabel = true }
+                if s.hasPrefix(MCConfig.extensionHostRoleKey + "=") { sawRole = true }
+                if s.contains("extension-host (") { sawTitle = true }
             }
             index += 1
-            // Env block is enough once we have the keys we need.
-            if strings.contains(where: { $0.hasPrefix(MCConfig.workspaceLabelKey + "=") }),
-               strings.contains(where: { $0.hasPrefix(MCConfig.extensionHostRoleKey + "=") }) {
-                break
-            }
-            if strings.count > 80 { break }
+            // Prefer both env keys; also accept title parse material.
+            if sawLabel && sawRole { break }
+            if sawTitle && sawLabel && sawRole { break }
+            if strings.count > 120 { break }
         }
         return strings
     }

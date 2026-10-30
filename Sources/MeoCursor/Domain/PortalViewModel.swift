@@ -21,6 +21,7 @@ final class PortalViewModel {
     private var napActivity: NSObjectProtocol?
     private var wakeObservers: [NSObjectProtocol] = []
     private var fsWatcher: ProjectsRootWatcher?
+    private var agentStoresWatcher: ProjectsRootWatcher?
 
     init(clock: Clock = SystemClock()) {
         self.clock = clock
@@ -260,17 +261,30 @@ final class PortalViewModel {
 
     private func startFSEvents() {
         stopFSEvents()
-        let watcher = ProjectsRootWatcher(queue: workQueue)
-        watcher.onChange = { [weak self] in
+        let onChange: () -> Void = { [weak self] in
             self?.forceScan()
         }
-        fsWatcher = watcher
-        watcher.start(path: MCConfig.projectsRoot.path)
+        let projects = ProjectsRootWatcher(queue: workQueue)
+        projects.onChange = onChange
+        fsWatcher = projects
+        projects.start(path: MCConfig.projectsRoot.path)
+
+        // AgentStores live outside ~/.cursor/projects — watch independently so
+        // mid-chat wal growth wakes the pump even when jsonl is quiet.
+        let storesPath = MCConfig.agentStoresRoot.path
+        if FileManager.default.fileExists(atPath: storesPath) {
+            let stores = ProjectsRootWatcher(queue: workQueue)
+            stores.onChange = onChange
+            agentStoresWatcher = stores
+            stores.start(path: storesPath)
+        }
     }
 
     private func stopFSEvents() {
         fsWatcher?.stop()
         fsWatcher = nil
+        agentStoresWatcher?.stop()
+        agentStoresWatcher = nil
     }
 
     // MARK: - Timer
@@ -364,6 +378,7 @@ final class PortalViewModel {
             + "\nbusyLabels=\(busyLabels.isEmpty ? "-" : busyLabels)"
             + "\nprojects=\(fused.projects.map { "\($0.label):\($0.activity.shortLabel)" }.joined(separator: ","))"
             + "\ngrowth=\(transcripts.growingLabels.sorted().joined(separator: ","))"
+            + "\nexec=\(process.rolesByLabel.keys.sorted().filter { process.rolesByLabel[$0]?.contains("agent-exec") == true }.joined(separator: ","))"
             + "\n"
         try? body.write(to: crumb, atomically: true, encoding: .utf8)
 

@@ -65,6 +65,8 @@ struct TranscriptSession: Identifiable, Equatable {
     var modifiedAt: Date
     var turnStatus: TurnStatus
     var endedStatus: String?
+    /// Top-level kind of the last complete jsonl line: `user` / `assistant` / `turn_ended` / …
+    var lastLineKind: String = ""
     /// True when the owning workspace is not among currently open Cursor projects.
     var projectCurrentlyOpen: Bool
     /// Latest user prompt (full, cleaned). Empty if unavailable.
