@@ -75,6 +75,26 @@ final class PortalViewModel {
         }
     }
 
+    /// Re-open a closed workspace folder in Cursor IDE (new / restored window).
+    func openHistoricalProject(_ project: HistoricalProject) {
+        promptTargetProjectID = project.label
+        switch CursorLauncher.openFolder(project.path) {
+        case .launched:
+            lastFocusError = nil
+            NSLog("[MeoCursor] launching Cursor for %@", project.path)
+            // Give Cursor a moment to spawn the window, then rescan open labels.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                self?.forceScan()
+            }
+        case .missingPath:
+            lastFocusError = "路径不存在：\(project.path)"
+        case .noCursor:
+            lastFocusError = "未找到 Cursor 应用"
+        case .failed(let message):
+            lastFocusError = message
+        }
+    }
+
     /// Send a prompt into the selected project's Cursor AI input (paste + Return).
     @discardableResult
     func sendPrompt(_ text: String) -> String? {

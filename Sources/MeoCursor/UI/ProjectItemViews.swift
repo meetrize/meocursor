@@ -269,6 +269,76 @@ final class ProjectIconItemView: NSView {
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
 }
 
+// MARK: - Historical (closed) row
+
+final class HistoricalProjectItemView: NSView {
+    var onClick: (() -> Void)?
+
+    private let nameLabel = NSTextField(labelWithString: "")
+    private let statusLabel = NSTextField(labelWithString: "已关闭")
+    private let pathLabel = NSTextField(labelWithString: "")
+    private let stack = NSStackView()
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.backgroundColor = Theme.panel.cgColor
+        layer?.cornerRadius = 6
+        layer?.borderWidth = 1
+        layer?.borderColor = Theme.divider.cgColor
+        layer?.opacity = 0.92
+
+        nameLabel.font = Theme.titleFont(size: 13)
+        nameLabel.textColor = Theme.secondaryText
+        nameLabel.lineBreakMode = .byTruncatingTail
+
+        statusLabel.font = Theme.monoFont(size: 11)
+        statusLabel.textColor = Theme.secondaryText
+
+        pathLabel.font = Theme.monoFont(size: 10)
+        pathLabel.textColor = Theme.secondaryText
+        pathLabel.lineBreakMode = .byTruncatingMiddle
+
+        let top = NSStackView(views: [nameLabel, NSView(), statusLabel])
+        top.orientation = .horizontal
+        top.alignment = .centerY
+        top.spacing = 8
+
+        stack.setViews([top, pathLabel], in: .leading)
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 2
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func apply(_ project: HistoricalProject) {
+        nameLabel.stringValue = project.label
+        pathLabel.stringValue = abbreviatePath(project.path)
+        toolTip = "在 Cursor 中重新打开\n\(project.path)"
+    }
+
+    override func mouseDown(with event: NSEvent) { onClick?() }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+
+    private func abbreviatePath(_ path: String) -> String {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        if path.hasPrefix(home) {
+            return "~" + path.dropFirst(home.count)
+        }
+        return path
+    }
+}
+
 // MARK: - Shared meta
 
 private func metaLine(_ project: CursorProject) -> String {

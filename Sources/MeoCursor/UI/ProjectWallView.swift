@@ -1,11 +1,14 @@
 import AppKit
 
-/// Project wall with list / cards / icons / board layouts.
+/// Project wall with list / cards / icons / board layouts, plus a「历史项目」section.
 /// Narrow widths switch layout tabs to icons and restack the chrome so it does not crowd.
 final class ProjectWallView: NSView {
     var onSelectProject: ((String) -> Void)?
+    var onOpenHistoricalProject: ((HistoricalProject) -> Void)?
 
     private static let compactChromeWidth: CGFloat = 340
+    private static let historyRowHeight: CGFloat = 52
+    private static let historyGap: CGFloat = 6
 
     private let titleLabel = NSTextField(labelWithString: "项目")
     private let layoutControl = NSSegmentedControl()
@@ -15,13 +18,17 @@ final class ProjectWallView: NSView {
     private let emptyLabel = NSTextField(wrappingLabelWithString: "")
 
     private var rows: [CursorProject] = []
+    private var historicalRows: [HistoricalProject] = []
     private var selectedID: String?
     private var itemViews: [String: NSView] = [:]
+    private var historicalViews: [String: HistoricalProjectItemView] = [:]
     private var headerLabels: [NSTextField] = []
+    private var historySectionLabel: NSTextField?
     private var lastSignature: String = ""
     private var layoutMode: ProjectWallLayout = Preferences.projectWallLayout
     private var density: ProjectWallDensity = Preferences.projectWallDensity
     private var usesIconTabs = false
+    private var presence: CursorPresence = .notRunning
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -147,9 +154,11 @@ final class ProjectWallView: NSView {
 
     func apply(_ snapshot: PortalSnapshot) {
         rows = snapshot.projects
+        historicalRows = snapshot.historicalProjects
         selectedID = snapshot.filteredProjectID
+        presence = snapshot.presence
 
-        if rows.isEmpty {
+        if rows.isEmpty && historicalRows.isEmpty {
             emptyLabel.isHidden = false
             scroll.isHidden = true
             switch snapshot.presence {
@@ -169,6 +178,8 @@ final class ProjectWallView: NSView {
         scroll.isHidden = false
 
         let signature = rows.map(\.id).joined(separator: "|")
+            + "##"
+            + historicalRows.map(\.id).joined(separator: "|")
             + "#\(layoutMode.rawValue)#\(density.rawValue)"
         if signature != lastSignature {
             rebuildItems()
@@ -223,12 +234,13 @@ final class ProjectWallView: NSView {
     private func clearItems() {
         document.subviews.forEach { $0.removeFromSuperview() }
         itemViews.removeAll()
+        historicalViews.removeAll()
         headerLabels.removeAll()
+        historySectionLabel = nil
     }
 
     private func rebuildItems() {
         clearItems()
-        guard !rows.isEmpty else { return }
 
         let cellKind = Self.cellKind(for: layoutMode)
         for project in rows {
@@ -237,6 +249,26 @@ final class ProjectWallView: NSView {
             document.addSubview(view)
             itemViews[project.id] = view
         }
+
+        if !historicalRows.isEmpty {
+            let label = NSTextField(labelWithString: "历史项目")
+            label.font = Theme.monoFont(size: 11)
+            label.textColor = Theme.secondaryText
+            document.addSubview(label)
+            historySectionLabel = label
+
+            for project in historicalRows {
+                let view = HistoricalProjectItemView(frame: .zero)
+                let captured = project
+                view.onClick = { [weak self] in
+                    self?.onOpenHistoricalProject?(captured)
+                }
+                view.apply(project)
+                document.addSubview(view)
+                historicalViews[project.id] = view
+            }
+        }
+
         relayoutItems()
     }
 
@@ -244,6 +276,9 @@ final class ProjectWallView: NSView {
         for project in rows {
             guard let view = itemViews[project.id] else { continue }
             applyContent(view, project: project)
+        }
+        for project in historicalRows {
+            historicalViews[project.id]?.apply(project)
         }
     }
 
@@ -291,52 +326,97 @@ final class ProjectWallView: NSView {
 
     private func relayoutItems() {
         let width = max(scroll.contentSize.width, scroll.bounds.width, bounds.width)
-        guard width > 1, !rows.isEmpty else { return }
+        guard width > 1 else { return }
+        guard !rows.isEmpty || !historicalRows.isEmpty else { return }
 
-        let result = ProjectWallLayoutEngine.layout(
-            projects: rows,
-            width: width,
-            mode: layoutMode,
-            density: density
-        )
+        var openBottom: CGFloat = 8
+        if !rows.isEmpty {
+            let result = ProjectWallLayoutEngine.layout(
+                projects: rows,
+                width: width,
+                mode: layoutMode,
+                density: density
+            )
 
-        // Headers
-        while headerLabels.count < result.headers.count {
-            let label = NSTextField(labelWithString: "")
-            label.font = Theme.monoFont(size: 11)
-            label.textColor = Theme.secondaryText
-            document.addSubview(label)
-            headerLabels.append(label)
-        }
-        while headerLabels.count > result.headers.count {
-            headerLabels.removeLast().removeFromSuperview()
-        }
-        for (i, header) in result.headers.enumerated() {
-            let label = headerLabels[i]
-            label.stringValue = header.title
-            label.frame = header.frame
+            // Headers
+            while headerLabels.count < result.headers.count {
+                let label = NSTextField(labelWithString: "")
+                label.font = Theme.monoFont(size: 11)
+                label.textColor = Theme.secondaryText
+                document.addSubview(label)
+                headerLabels.append(label)
+            }
+            while headerLabels.count > result.headers.count {
+                headerLabels.removeLast().removeFromSuperview()
+            }
+            for (i, header) in result.headers.enumerated() {
+                let label = headerLabels[i]
+                label.stringValue = header.title
+                label.frame = header.frame
+            }
+
+            for item in result.items {
+                guard let view = itemViews[item.projectID],
+                      let project = rows.first(where: { $0.id == item.projectID })
+                else { continue }
+                view.frame = item.frame
+                view.layoutSubtreeIfNeeded()
+                applyContent(view, project: project)
+            }
+
+            let visible = Set(result.items.map(\.projectID))
+            for (id, view) in itemViews {
+                view.isHidden = !visible.contains(id)
+            }
+
+            openBottom = result.documentSize.height
+        } else {
+            // No open projects — drop board/list headers if any linger after rebuild.
+            for label in headerLabels {
+                label.removeFromSuperview()
+            }
+            headerLabels.removeAll()
+            for view in itemViews.values {
+                view.isHidden = true
+            }
+
+            if case .runningNoWorkspace = presence {
+                // Keep a short hint above history when Cursor is up but no workspace.
+                // (emptyLabel is hidden whenever history exists.)
+            }
+            openBottom = 8
         }
 
-        for item in result.items {
-            guard let view = itemViews[item.projectID],
-                  let project = rows.first(where: { $0.id == item.projectID })
-            else { continue }
-            view.frame = item.frame
-            view.layoutSubtreeIfNeeded()
-            applyContent(view, project: project)
-        }
-
-        // Hide items not in layout (shouldn't happen)
-        let visible = Set(result.items.map(\.projectID))
-        for (id, view) in itemViews {
-            view.isHidden = !visible.contains(id)
+        var y = openBottom
+        if !historicalRows.isEmpty {
+            if !rows.isEmpty {
+                y += 10
+            }
+            let inset: CGFloat = 12
+            if let section = historySectionLabel {
+                section.frame = NSRect(x: inset, y: y, width: max(0, width - inset * 2), height: 18)
+                y += 22
+            }
+            for project in historicalRows {
+                guard let view = historicalViews[project.id] else { continue }
+                view.frame = NSRect(
+                    x: inset,
+                    y: y,
+                    width: max(0, width - inset * 2),
+                    height: Self.historyRowHeight
+                )
+                view.layoutSubtreeIfNeeded()
+                view.apply(project)
+                y += Self.historyRowHeight + Self.historyGap
+            }
+            y += 8
         }
 
         document.frame = NSRect(
             x: 0,
             y: 0,
             width: width,
-            height: max(result.documentSize.height, scroll.bounds.height)
+            height: max(y, scroll.bounds.height)
         )
     }
 }

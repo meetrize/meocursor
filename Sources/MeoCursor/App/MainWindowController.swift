@@ -56,6 +56,17 @@ final class MainWindowController: NSWindowController {
                 }
             }
         }
+        root.projects.onOpenHistoricalProject = { [weak self] project in
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.viewModel.openHistoricalProject(project)
+                if let err = self.viewModel.lastFocusError {
+                    var snap = self.viewModel.snapshot
+                    snap.errorMessage = err
+                    self.portalView.apply(snap)
+                }
+            }
+        }
         root.activity.onReveal = { [weak self] session in
             self?.viewModel.revealInFinder(session)
         }

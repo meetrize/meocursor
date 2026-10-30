@@ -34,6 +34,14 @@ struct CursorProject: Identifiable, Equatable {
     var lastActivityAt: Date?
 }
 
+/// Previously opened workspace that no longer has an open Cursor window.
+struct HistoricalProject: Identifiable, Equatable {
+    /// Stable id = absolute folder path.
+    var id: String { path }
+    var label: String
+    var path: String
+}
+
 enum TurnStatus: Equatable {
     case streaming
     case ended
@@ -82,6 +90,8 @@ enum CursorPresence: Equatable {
 
 struct PortalSnapshot: Equatable {
     var projects: [CursorProject]
+    /// Closed workspaces from Cursor recent history, newest first.
+    var historicalProjects: [HistoricalProject]
     var feed: [TranscriptSession]
     var kpi: PortalKPI
     var presence: CursorPresence
@@ -94,6 +104,7 @@ struct PortalSnapshot: Equatable {
     static func empty(now: Date, error: String? = nil) -> PortalSnapshot {
         PortalSnapshot(
             projects: [],
+            historicalProjects: [],
             feed: [],
             kpi: PortalKPI(
                 projectCount: 0,

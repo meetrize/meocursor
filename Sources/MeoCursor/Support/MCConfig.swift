@@ -19,6 +19,8 @@ enum MCConfig {
     static let activeTurnWindow: TimeInterval = 45 * 60
     static let feedLimit = 30
     static let maxSessionsPerProject = 50
+    /// Max closed workspaces shown under「历史项目」.
+    static let maxHistoricalProjects = 16
     static let tailReadBytes = 8 * 1024
     /// Tail window for extracting latest prompt / answer previews.
     static let previewReadBytes = 96 * 1024

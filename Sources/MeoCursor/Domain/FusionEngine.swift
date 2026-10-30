@@ -90,9 +90,15 @@ enum FusionEngine {
             presence = .running(projects: projects.count)
         }
 
+        let historical = RecentProjectsReader.historicalProjects(
+            excludingOpenLabels: openLabels,
+            limit: MCConfig.maxHistoricalProjects
+        )
+
         let liveOK = transcripts.scanError == nil
         return PortalSnapshot(
             projects: projects,
+            historicalProjects: historical,
             feed: feed,
             kpi: PortalKPI(
                 projectCount: projects.count,
