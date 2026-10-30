@@ -12,12 +12,18 @@ final class PortalRootView: NSView {
     private var dividerWidthConstraint: NSLayoutConstraint!
     private var activityLeadingConstraint: NSLayoutConstraint!
     private var activityTrailingConstraint: NSLayoutConstraint!
+    private var activityZeroWidthConstraint: NSLayoutConstraint!
+    private var footerHeightConstraint: NSLayoutConstraint!
+    private var headerHeightConstraint: NSLayoutConstraint!
     private var isDraggingSplit = false
     private var isActivityPanelVisible = true
 
-    private static let minProjectsWidth: CGFloat = 140
-    private static let minActivityWidth: CGFloat = 160
+    /// Fits a single compact icon column when the activity panel is hidden.
+    private static let minProjectsWidth: CGFloat = 48
+    private static let minActivityWidth: CGFloat = 100
     private static let dividerHitWidth: CGFloat = 8
+    /// Below this width, auto-collapse the activity column so the window can become a strip.
+    private static let toolbarCollapseWidth: CGFloat = 200
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -26,27 +32,33 @@ final class PortalRootView: NSView {
 
         for view in [header, projects, activity, footer, divider] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
+            // Never let subviews' intrinsic widths raise the window's Auto Layout minimum.
+            view.setContentCompressionResistancePriority(.fittingSizeCompression, for: .horizontal)
+            view.setContentHuggingPriority(.defaultLow, for: .horizontal)
             addSubview(view)
         }
 
         projectsWidthConstraint = projects.widthAnchor.constraint(equalToConstant: 420)
+        projectsWidthConstraint.priority = NSLayoutConstraint.Priority(rawValue: 750)
         projectsTrailingConstraint = projects.trailingAnchor.constraint(equalTo: trailingAnchor)
         projectsTrailingConstraint.priority = .required
         projectsTrailingConstraint.isActive = false
         dividerWidthConstraint = divider.widthAnchor.constraint(equalToConstant: Self.dividerHitWidth)
         activityLeadingConstraint = activity.leadingAnchor.constraint(equalTo: divider.trailingAnchor)
         activityTrailingConstraint = activity.trailingAnchor.constraint(equalTo: trailingAnchor)
+        activityZeroWidthConstraint = activity.widthAnchor.constraint(equalToConstant: 0)
+        activityZeroWidthConstraint.priority = .required
+        activityZeroWidthConstraint.isActive = false
 
         NSLayoutConstraint.activate([
             header.leadingAnchor.constraint(equalTo: leadingAnchor),
             header.trailingAnchor.constraint(equalTo: trailingAnchor),
             header.topAnchor.constraint(equalTo: topAnchor),
-            header.heightAnchor.constraint(equalToConstant: HeaderKPIView.preferredHeight),
 
             footer.leadingAnchor.constraint(equalTo: leadingAnchor),
             footer.trailingAnchor.constraint(equalTo: trailingAnchor),
             footer.bottomAnchor.constraint(equalTo: bottomAnchor),
-            footer.heightAnchor.constraint(equalToConstant: 30),
+
 
             projects.leadingAnchor.constraint(equalTo: leadingAnchor),
             projects.topAnchor.constraint(equalTo: header.bottomAnchor),
@@ -63,6 +75,12 @@ final class PortalRootView: NSView {
             activity.topAnchor.constraint(equalTo: header.bottomAnchor),
             activity.bottomAnchor.constraint(equalTo: footer.topAnchor),
         ])
+        headerHeightConstraint = header.heightAnchor.constraint(
+            equalToConstant: HeaderKPIView.preferredHeight
+        )
+        headerHeightConstraint.isActive = true
+        footerHeightConstraint = footer.heightAnchor.constraint(equalToConstant: 30)
+        footerHeightConstraint.isActive = true
 
         divider.onDrag = { [weak self] locationInRoot in
             self?.handleSplitDrag(locationInRoot.x)
@@ -87,6 +105,19 @@ final class PortalRootView: NSView {
     override func layout() {
         super.layout()
         guard !isDraggingSplit, bounds.width > 0 else { return }
+        // Dragging to a toolbar strip: drop the right column so Auto Layout cannot block resize.
+        if bounds.width < Self.toolbarCollapseWidth, isActivityPanelVisible {
+            setActivityPanelVisible(false, persist: false)
+            header.setActivityPanelVisible(false, notify: false)
+        }
+        let headerH = HeaderKPIView.chromeHeight(forWidth: bounds.width)
+        if abs(headerHeightConstraint.constant - headerH) > 0.5 {
+            headerHeightConstraint.constant = headerH
+        }
+        let stripFooter: CGFloat = bounds.width < 200 ? 1 : 30
+        if abs(footerHeightConstraint.constant - stripFooter) > 0.5 {
+            footerHeightConstraint.constant = stripFooter
+        }
         if isActivityPanelVisible {
             applyRatio(Preferences.projectsColumnRatio)
         }
@@ -108,6 +139,7 @@ final class PortalRootView: NSView {
         divider.isHidden = !visible
 
         if visible {
+            activityZeroWidthConstraint.isActive = false
             projectsTrailingConstraint.isActive = false
             projectsWidthConstraint.isActive = true
             dividerWidthConstraint.constant = Self.dividerHitWidth
@@ -115,9 +147,11 @@ final class PortalRootView: NSView {
             activityTrailingConstraint.isActive = true
             applyRatio(Preferences.projectsColumnRatio)
         } else {
-            // Detach activity from the horizontal chain; projects fill the window.
+            // Detach activity from the horizontal chain and force width 0 so its
+            // intrinsic size cannot raise the window's Auto Layout minimum.
             activityLeadingConstraint.isActive = false
             activityTrailingConstraint.isActive = false
+            activityZeroWidthConstraint.isActive = true
             dividerWidthConstraint.constant = 0
             projectsWidthConstraint.isActive = false
             projectsTrailingConstraint.isActive = true

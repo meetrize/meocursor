@@ -52,13 +52,14 @@ final class ProjectListItemView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func apply(_ project: CursorProject, selected: Bool, compact: Bool) {
-        self.compact = compact
+    func apply(_ project: CursorProject, selected: Bool, compact: Bool, strip: Bool = false) {
+        self.compact = compact || strip
         nameLabel.stringValue = project.label
-        nameLabel.font = Theme.titleFont(size: compact ? 13 : 15)
+        nameLabel.font = Theme.titleFont(size: strip ? 11 : (compact ? 13 : 15))
         statusLabel.stringValue = project.activity.shortLabel
         statusLabel.textColor = Theme.activityColor(project.activity)
-        metaLabel.isHidden = compact
+        statusLabel.isHidden = strip
+        metaLabel.isHidden = compact || strip
         metaLabel.stringValue = metaLine(project)
         toolTip = "点击切换到 Cursor 窗口「\(project.label)」"
 
@@ -69,8 +70,17 @@ final class ProjectListItemView: NSView {
             dot.layer?.opacity = 1
         }
 
+        layer?.cornerRadius = strip ? 4 : 6
         layer?.borderColor = selected ? Theme.busy.withAlphaComponent(0.7).cgColor : Theme.divider.cgColor
         layer?.borderWidth = selected ? 1.5 : 1
+
+        // Tighten horizontal padding in ~100pt strip.
+        for c in constraints where c.firstAttribute == .leading && c.firstItem as? NSView == stack {
+            c.constant = strip ? 4 : 12
+        }
+        for c in constraints where c.firstAttribute == .trailing && c.firstItem as? NSView == stack {
+            c.constant = strip ? -4 : -12
+        }
     }
 
     override func mouseDown(with event: NSEvent) { onClick?() }
@@ -188,6 +198,8 @@ final class ProjectIconItemView: NSView {
     private let glyph = NSTextField(labelWithString: "")
     private let nameLabel = NSTextField(labelWithString: "")
     private let dot = PulseDotView()
+    private var tileBottomToName: NSLayoutConstraint!
+    private var tileBottomToSelf: NSLayoutConstraint!
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -217,13 +229,17 @@ final class ProjectIconItemView: NSView {
         nameLabel.translatesAutoresizingMaskIntoConstraints = false
         addSubview(nameLabel)
 
+        tileBottomToName = tile.bottomAnchor.constraint(equalTo: nameLabel.topAnchor, constant: -6)
+        tileBottomToSelf = tile.bottomAnchor.constraint(equalTo: bottomAnchor)
+        tileBottomToSelf.isActive = false
+
         NSLayoutConstraint.activate([
             tile.topAnchor.constraint(equalTo: topAnchor),
             tile.centerXAnchor.constraint(equalTo: centerXAnchor),
             tile.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor),
             tile.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
             tile.widthAnchor.constraint(equalTo: tile.heightAnchor),
-            tile.bottomAnchor.constraint(equalTo: nameLabel.topAnchor, constant: -6),
+            tileBottomToName,
 
             glyph.centerXAnchor.constraint(equalTo: tile.centerXAnchor),
             glyph.centerYAnchor.constraint(equalTo: tile.centerYAnchor),
@@ -244,15 +260,19 @@ final class ProjectIconItemView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func apply(_ project: CursorProject, selected: Bool, tileSize: CGFloat) {
+    func apply(_ project: CursorProject, selected: Bool, tileSize: CGFloat, hideName: Bool = false) {
         glyph.stringValue = ProjectNameGlyph.abbreviation(project.label)
-        glyph.font = Theme.kpiFont(size: max(16, tileSize * 0.28))
+        glyph.font = Theme.kpiFont(size: max(hideName ? 14 : 16, tileSize * (hideName ? 0.34 : 0.28)))
         nameLabel.stringValue = project.label
+        nameLabel.isHidden = hideName
+        tileBottomToName.isActive = !hideName
+        tileBottomToSelf.isActive = hideName
         toolTip = "\(project.label) · \(project.activity.shortLabel)\n点击切换到 Cursor"
 
         let color = Theme.activityColor(project.activity)
         glyph.textColor = color
         tile.layer?.backgroundColor = Theme.panel.cgColor
+        tile.layer?.cornerRadius = hideName ? 8 : 12
 
         let busy = project.activity.isBusy
         dot.setActive(busy, color: color)

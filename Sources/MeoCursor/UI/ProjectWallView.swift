@@ -1,17 +1,29 @@
 import AppKit
 
 /// Project wall with list / cards / icons / board layouts, plus a「历史项目」section.
-/// Narrow widths switch layout tabs to icons and restack the chrome so it does not crowd.
+/// Narrow widths: icon tabs → compact popups → content auto-switches to strip-friendly layout.
 final class ProjectWallView: NSView {
     var onSelectProject: ((String) -> Void)?
     var onOpenHistoricalProject: ((HistoricalProject) -> Void)?
 
     private static let compactChromeWidth: CGFloat = 340
+    /// Switch segmented tabs to a single layout popup (~100–180pt).
+    private static let popupChromeWidth: CGFloat = 180
+    /// Hide chrome title; keep only tiny layout/density popups.
+    private static let microChromeWidth: CGFloat = 110
     private static let historyRowHeight: CGFloat = 52
     private static let historyGap: CGFloat = 6
 
+    private enum ChromeStyle {
+        case regular
+        case iconTabs
+        case popup
+        case micro
+    }
+
     private let titleLabel = NSTextField(labelWithString: "项目")
     private let layoutControl = NSSegmentedControl()
+    private let layoutPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let densityButton = NSPopUpButton(frame: .zero, pullsDown: false)
     private let scroll = NSScrollView()
     private let document = FlippedClipView()
@@ -27,8 +39,10 @@ final class ProjectWallView: NSView {
     private var lastSignature: String = ""
     private var layoutMode: ProjectWallLayout = Preferences.projectWallLayout
     private var density: ProjectWallDensity = Preferences.projectWallDensity
-    private var usesIconTabs = false
+    private var chromeStyle: ChromeStyle = .regular
     private var presence: CursorPresence = .notRunning
+    /// Last width used for effective layout mode/density (forces item rebuild when strip kicks in).
+    private var lastEffectiveLayoutKey: String = ""
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -50,6 +64,24 @@ final class ProjectWallView: NSView {
         layoutControl.action = #selector(layoutChanged(_:))
         layoutControl.font = Theme.monoFont(size: 11)
         addSubview(layoutControl)
+
+        layoutPopup.removeAllItems()
+        for mode in ProjectWallLayout.allCases {
+            layoutPopup.addItem(withTitle: mode.title)
+            if #available(macOS 11.0, *),
+               let item = layoutPopup.lastItem {
+                let config = NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)
+                item.image = NSImage(systemSymbolName: mode.symbolName, accessibilityDescription: mode.title)?
+                    .withSymbolConfiguration(config)
+            }
+        }
+        layoutPopup.selectItem(at: ProjectWallLayout.allCases.firstIndex(of: layoutMode) ?? 0)
+        layoutPopup.target = self
+        layoutPopup.action = #selector(layoutPopupChanged(_:))
+        layoutPopup.font = Theme.monoFont(size: 10)
+        layoutPopup.toolTip = "布局"
+        layoutPopup.isHidden = true
+        addSubview(layoutPopup)
 
         densityButton.removeAllItems()
         for d in ProjectWallDensity.allCases {
@@ -88,46 +120,106 @@ final class ProjectWallView: NSView {
 
     override func layout() {
         super.layout()
-        let compact = bounds.width < Self.compactChromeWidth
-        if compact != usesIconTabs {
-            usesIconTabs = compact
-            applyTabChrome(iconMode: compact)
+        let style = chromeStyle(for: bounds.width)
+        if style != chromeStyle {
+            let wasIcon = chromeStyle == .iconTabs
+            chromeStyle = style
+            let iconMode = style == .iconTabs
+            if iconMode != wasIcon {
+                applyTabChrome(iconMode: iconMode)
+            }
         }
 
-        let pad: CGFloat = compact ? 10 : 16
+        let pad: CGFloat
         let chromeH: CGFloat
-        if compact {
-            // Two-row chrome: title + density on top, icon tabs below — avoids crowding.
-            chromeH = 52
-            let topY = bounds.height - 18
-            titleLabel.font = Theme.monoFont(size: 10)
-            titleLabel.sizeToFit()
-            let titleW = max(28, titleLabel.fittingSize.width)
-            titleLabel.frame = NSRect(x: pad, y: topY - 2, width: titleW, height: 14)
-
-            let densityW: CGFloat = 56
+        switch style {
+        case .micro:
+            // ~100pt: only two tiny popups; no title / no segmented control.
+            pad = 4
+            chromeH = 28
+            titleLabel.isHidden = true
+            layoutControl.isHidden = true
+            layoutPopup.isHidden = false
+            densityButton.isHidden = false
+            densityButton.font = Theme.monoFont(size: 9)
+            let btnH: CGFloat = 22
+            let layoutW: CGFloat = max(28, floor((bounds.width - pad * 3) * 0.55))
+            let densityW = max(24, bounds.width - pad * 3 - layoutW)
+            let y = bounds.height - chromeH + 3
+            layoutPopup.frame = NSRect(x: pad, y: y, width: layoutW, height: btnH)
             densityButton.frame = NSRect(
-                x: bounds.width - pad - densityW,
-                y: topY - 6,
+                x: pad * 2 + layoutW,
+                y: y,
                 width: densityW,
-                height: 22
+                height: btnH
             )
 
-            let controlY = bounds.height - 46
-            let controlX = pad
-            let controlW = max(120, bounds.width - pad * 2)
-            layoutControl.frame = NSRect(x: controlX, y: controlY, width: controlW, height: 24)
-            let segW = max(28, floor((controlW - 8) / CGFloat(layoutControl.segmentCount)))
+        case .popup:
+            pad = 6
+            chromeH = 30
+            titleLabel.isHidden = true
+            layoutControl.isHidden = true
+            layoutPopup.isHidden = false
+            densityButton.isHidden = false
+            densityButton.font = Theme.monoFont(size: 10)
+            let btnH: CGFloat = 24
+            let densityW: CGFloat = 52
+            let y = bounds.height - 27
+            densityButton.frame = NSRect(
+                x: bounds.width - pad - densityW,
+                y: y,
+                width: densityW,
+                height: btnH
+            )
+            layoutPopup.frame = NSRect(
+                x: pad,
+                y: y,
+                width: max(40, densityButton.frame.minX - pad - 6),
+                height: btnH
+            )
+
+        case .iconTabs:
+            pad = 8
+            chromeH = 48
+            titleLabel.isHidden = false
+            layoutControl.isHidden = false
+            layoutPopup.isHidden = true
+            densityButton.isHidden = false
+            densityButton.font = Theme.monoFont(size: 10)
+            let topY = bounds.height - 16
+            titleLabel.font = Theme.monoFont(size: 10)
+            titleLabel.sizeToFit()
+            let titleW = max(24, titleLabel.fittingSize.width)
+            titleLabel.frame = NSRect(x: pad, y: topY - 1, width: titleW, height: 13)
+
+            let densityW: CGFloat = 48
+            densityButton.frame = NSRect(
+                x: bounds.width - pad - densityW,
+                y: topY - 5,
+                width: densityW,
+                height: 20
+            )
+
+            let controlY = bounds.height - 42
+            let controlW = max(72, bounds.width - pad * 2)
+            layoutControl.frame = NSRect(x: pad, y: controlY, width: controlW, height: 22)
+            let segW = max(18, floor((controlW - 4) / CGFloat(layoutControl.segmentCount)))
             for i in 0..<layoutControl.segmentCount {
                 layoutControl.setWidth(segW, forSegment: i)
             }
-        } else {
+
+        case .regular:
+            pad = 16
             chromeH = 36
+            titleLabel.isHidden = false
+            layoutControl.isHidden = false
+            layoutPopup.isHidden = true
+            densityButton.isHidden = false
+            densityButton.font = Theme.monoFont(size: 11)
             let topY = bounds.height - 30
             titleLabel.font = Theme.monoFont(size: 11)
             titleLabel.sizeToFit()
             let titleW = max(32, titleLabel.fittingSize.width)
-            // Sit title left; tabs take remaining space before density.
             titleLabel.frame = NSRect(x: pad, y: topY + 2, width: titleW, height: 16)
 
             let densityW: CGFloat = 72
@@ -148,8 +240,32 @@ final class ProjectWallView: NSView {
         }
 
         scroll.frame = NSRect(x: 0, y: 0, width: bounds.width, height: max(0, bounds.height - chromeH))
-        emptyLabel.frame = bounds.insetBy(dx: 24, dy: max(60, chromeH + 24))
+        let emptyInset: CGFloat = bounds.width < 120 ? 8 : 24
+        emptyLabel.frame = bounds.insetBy(dx: emptyInset, dy: max(CGFloat(40), chromeH + 16))
         relayoutItems()
+    }
+
+    private func chromeStyle(for width: CGFloat) -> ChromeStyle {
+        if width < Self.microChromeWidth { return .micro }
+        if width < Self.popupChromeWidth { return .popup }
+        if width < Self.compactChromeWidth { return .iconTabs }
+        return .regular
+    }
+
+    /// Auto-tighten presentation when the column is a vertical strip (~100pt).
+    private func effectiveLayoutMode(for width: CGFloat) -> ProjectWallLayout {
+        if width < Self.popupChromeWidth {
+            // Cards/board need horizontal room; strip → icons (or keep icons/list).
+            switch layoutMode {
+            case .cards, .board: return .icons
+            case .list, .icons: return layoutMode
+            }
+        }
+        return layoutMode
+    }
+
+    private func effectiveDensity(for width: CGFloat) -> ProjectWallDensity {
+        width < Self.popupChromeWidth ? .compact : density
     }
 
     func apply(_ snapshot: PortalSnapshot) {
@@ -177,10 +293,14 @@ final class ProjectWallView: NSView {
         emptyLabel.isHidden = true
         scroll.isHidden = false
 
+        let width = max(bounds.width, 1)
+        let effMode = effectiveLayoutMode(for: width)
+        let effDensity = effectiveDensity(for: width)
         let signature = rows.map(\.id).joined(separator: "|")
             + "##"
             + historicalRows.map(\.id).joined(separator: "|")
             + "#\(layoutMode.rawValue)#\(density.rawValue)"
+            + "#\(effMode.rawValue)#\(effDensity.rawValue)#\(Int(width))"
         if signature != lastSignature {
             rebuildItems()
             lastSignature = signature
@@ -196,7 +316,7 @@ final class ProjectWallView: NSView {
         for (i, mode) in ProjectWallLayout.allCases.enumerated() {
             layoutControl.setToolTip(mode.title, forSegment: i)
             if iconMode, #available(macOS 11.0, *) {
-                let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .medium)
+                let config = NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)
                 let image = NSImage(systemSymbolName: mode.symbolName, accessibilityDescription: mode.title)?
                     .withSymbolConfiguration(config)
                 layoutControl.setImage(image, forSegment: i)
@@ -209,14 +329,26 @@ final class ProjectWallView: NSView {
         }
     }
 
-    @objc private func layoutChanged(_ sender: NSSegmentedControl) {
-        let idx = sender.selectedSegment
-        guard idx >= 0, idx < ProjectWallLayout.allCases.count else { return }
-        layoutMode = ProjectWallLayout.allCases[idx]
-        Preferences.projectWallLayout = layoutMode
+    private func setLayoutMode(_ mode: ProjectWallLayout) {
+        layoutMode = mode
+        Preferences.projectWallLayout = mode
+        layoutControl.selectedSegment = ProjectWallLayout.allCases.firstIndex(of: mode) ?? 0
+        layoutPopup.selectItem(at: ProjectWallLayout.allCases.firstIndex(of: mode) ?? 0)
         lastSignature = ""
         rebuildItems()
         needsLayout = true
+    }
+
+    @objc private func layoutChanged(_ sender: NSSegmentedControl) {
+        let idx = sender.selectedSegment
+        guard idx >= 0, idx < ProjectWallLayout.allCases.count else { return }
+        setLayoutMode(ProjectWallLayout.allCases[idx])
+    }
+
+    @objc private func layoutPopupChanged(_ sender: NSPopUpButton) {
+        let idx = sender.indexOfSelectedItem
+        guard idx >= 0, idx < ProjectWallLayout.allCases.count else { return }
+        setLayoutMode(ProjectWallLayout.allCases[idx])
     }
 
     @objc private func densityChanged(_ sender: NSPopUpButton) {
@@ -242,7 +374,8 @@ final class ProjectWallView: NSView {
     private func rebuildItems() {
         clearItems()
 
-        let cellKind = Self.cellKind(for: layoutMode)
+        let width = max(bounds.width, 1)
+        let cellKind = Self.cellKind(for: effectiveLayoutMode(for: width))
         for project in rows {
             let view = makeItemView(kind: cellKind)
             bind(view, project: project)
@@ -314,13 +447,20 @@ final class ProjectWallView: NSView {
 
     private func applyContent(_ view: NSView, project: CursorProject) {
         let selected = selectedID == project.id
+        let width = max(bounds.width, 1)
+        let effMode = effectiveLayoutMode(for: width)
+        let effDensity = effectiveDensity(for: width)
+        let strip = width < Self.popupChromeWidth
         if let list = view as? ProjectListItemView {
-            let compact = density == .compact || layoutMode == .board
-            list.apply(project, selected: selected, compact: compact)
+            let compact = effDensity == .compact || effMode == .board || strip
+            list.apply(project, selected: selected, compact: compact, strip: strip)
         } else if let card = view as? ProjectCardItemView {
             card.apply(project, selected: selected)
         } else if let icon = view as? ProjectIconItemView {
-            icon.apply(project, selected: selected, tileSize: density.iconTileSize)
+            let tile = strip
+                ? min(effDensity.iconTileSize, max(40, width - 8))
+                : effDensity.iconTileSize
+            icon.apply(project, selected: selected, tileSize: tile, hideName: strip)
         }
     }
 
@@ -329,13 +469,33 @@ final class ProjectWallView: NSView {
         guard width > 1 else { return }
         guard !rows.isEmpty || !historicalRows.isEmpty else { return }
 
+        let effMode = effectiveLayoutMode(for: width)
+        let effDensity = effectiveDensity(for: width)
+        let effKey = "\(effMode.rawValue)|\(effDensity.rawValue)|\(Self.cellKind(for: effMode))"
+        if effKey != lastEffectiveLayoutKey {
+            lastEffectiveLayoutKey = effKey
+            // Cell kind may change when strip forces icons — rebuild item views.
+            let needed = Self.cellKind(for: effMode)
+            let currentKind: CellKind? = {
+                if itemViews.values.first is ProjectListItemView { return .list }
+                if itemViews.values.first is ProjectCardItemView { return .card }
+                if itemViews.values.first is ProjectIconItemView { return .icon }
+                return nil
+            }()
+            if currentKind != needed, !rows.isEmpty {
+                lastSignature = ""
+                rebuildItems()
+                return
+            }
+        }
+
         var openBottom: CGFloat = 8
         if !rows.isEmpty {
             let result = ProjectWallLayoutEngine.layout(
                 projects: rows,
                 width: width,
-                mode: layoutMode,
-                density: density
+                mode: effMode,
+                density: effDensity
             )
 
             // Headers
@@ -389,13 +549,17 @@ final class ProjectWallView: NSView {
 
         var y = openBottom
         if !historicalRows.isEmpty {
+            let strip = width < Self.popupChromeWidth
             if !rows.isEmpty {
-                y += 10
+                y += strip ? 4 : 10
             }
-            let inset: CGFloat = 12
+            let inset: CGFloat = strip ? 2 : 12
+            let histH: CGFloat = strip ? 36 : Self.historyRowHeight
+            let histGap: CGFloat = strip ? 2 : Self.historyGap
             if let section = historySectionLabel {
-                section.frame = NSRect(x: inset, y: y, width: max(0, width - inset * 2), height: 18)
-                y += 22
+                section.font = Theme.monoFont(size: strip ? 9 : 11)
+                section.frame = NSRect(x: inset, y: y, width: max(0, width - inset * 2), height: strip ? 14 : 18)
+                y += strip ? 16 : 22
             }
             for project in historicalRows {
                 guard let view = historicalViews[project.id] else { continue }
@@ -403,13 +567,13 @@ final class ProjectWallView: NSView {
                     x: inset,
                     y: y,
                     width: max(0, width - inset * 2),
-                    height: Self.historyRowHeight
+                    height: histH
                 )
                 view.layoutSubtreeIfNeeded()
                 view.apply(project)
-                y += Self.historyRowHeight + Self.historyGap
+                y += histH + histGap
             }
-            y += 8
+            y += strip ? 4 : 8
         }
 
         document.frame = NSRect(

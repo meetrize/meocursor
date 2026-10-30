@@ -8,6 +8,11 @@ final class TranscriptIndexer {
         self.clock = clock
     }
 
+    /// Drop growth baselines so the next snapshot re-evaluates Busy from current file state.
+    func resetSamples() {
+        samples.removeAll(keepingCapacity: true)
+    }
+
     func snapshot(openLabels: Set<String>, now: Date = Date()) -> TranscriptIndexSnapshot {
         let root = MCConfig.projectsRoot
         let fm = FileManager.default

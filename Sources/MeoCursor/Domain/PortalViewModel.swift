@@ -16,6 +16,8 @@ final class PortalViewModel {
     private var promptTargetProjectID: String?
     private var isScanning = false
     private var pendingRescan = false
+    /// Cleared at the start of the next scan (manual refresh / wake).
+    private var resetSamplesOnNextScan = false
     private var napActivity: NSObjectProtocol?
     private var wakeObservers: [NSObjectProtocol] = []
     private var fsWatcher: ProjectsRootWatcher?
@@ -42,9 +44,14 @@ final class PortalViewModel {
         endScanActivity()
     }
 
+    /// Manual / wake refresh: clear growth baselines and rescan immediately.
     func forceScan() {
-        pendingRescan = true
-        scanNow()
+        workQueue.async { [weak self] in
+            guard let self else { return }
+            self.resetSamplesOnNextScan = true
+            self.pendingRescan = true
+            self.scanNow()
+        }
     }
 
     func toggleFilter(projectID: String) {
@@ -250,6 +257,11 @@ final class PortalViewModel {
                 if self.pendingRescan {
                     self.scanNow()
                 }
+            }
+
+            if self.resetSamplesOnNextScan {
+                self.indexer.resetSamples()
+                self.resetSamplesOnNextScan = false
             }
 
             let started = Date()

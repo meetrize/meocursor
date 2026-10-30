@@ -64,10 +64,11 @@ enum ProjectWallLayoutEngine {
         width: CGFloat,
         density: ProjectWallDensity
     ) -> Result {
-        let inset: CGFloat = 12
-        let gap = density.listGap
-        let rowH = density.listRowHeight
-        var y: CGFloat = 8
+        let strip = width < 120
+        let inset: CGFloat = strip ? 2 : 12
+        let gap = strip ? 2 : density.listGap
+        let rowH = strip ? min(density.listRowHeight, 36) : density.listRowHeight
+        var y: CGFloat = strip ? 4 : 8
         var items: [ItemFrame] = []
         for p in projects {
             items.append(ItemFrame(
@@ -129,14 +130,17 @@ enum ProjectWallLayoutEngine {
         width: CGFloat,
         density: ProjectWallDensity
     ) -> Result {
-        let inset: CGFloat = 12
-        let gap = density.gridGap
-        let tile = density.iconTileSize
-        let labelH: CGFloat = 18
-        let cellH = tile + 6 + labelH
-        let cellW = tile + 8
+        // Shrink inset/tile so a single-icon strip (~100pt) still fits one column.
+        let strip = width < 120
+        let inset: CGFloat = strip ? 2 : 12
+        let gap = strip ? 4 : density.gridGap
+        let baseTile = density.iconTileSize
+        let tile = strip ? min(baseTile, max(40, width - inset * 2)) : baseTile
+        let labelH: CGFloat = strip ? 0 : 18
+        let cellH = tile + (strip ? 0 : 6 + labelH)
+        let cellW = strip ? tile : tile + 8
         let inner = max(0, width - inset * 2)
-        let columns = max(1, Int(floor(inner / (cellW + gap))))
+        let columns = max(1, Int(floor(inner / max(cellW + gap, 1))))
         let strideX = columns == 1 ? inner : (inner - CGFloat(columns - 1) * gap) / CGFloat(columns)
 
         var items: [ItemFrame] = []
@@ -144,14 +148,15 @@ enum ProjectWallLayoutEngine {
             let col = index % columns
             let row = index / columns
             let x = inset + CGFloat(col) * (strideX + gap) + max(0, (strideX - cellW) / 2)
-            let y = 8 + CGFloat(row) * (cellH + gap)
+            let y = (strip ? 4 : 8) + CGFloat(row) * (cellH + gap)
             items.append(ItemFrame(
                 projectID: p.id,
-                frame: CGRect(x: x, y: y, width: cellW, height: cellH)
+                frame: CGRect(x: x, y: y, width: min(cellW, strideX), height: cellH)
             ))
         }
         let rows = projects.isEmpty ? 0 : (projects.count + columns - 1) / columns
-        let height = 8 + CGFloat(rows) * cellH + CGFloat(max(0, rows - 1)) * gap + 8
+        let topPad: CGFloat = strip ? 4 : 8
+        let height = topPad + CGFloat(rows) * cellH + CGFloat(max(0, rows - 1)) * gap + topPad
         return Result(
             documentSize: CGSize(width: width, height: max(height, 1)),
             headers: [],

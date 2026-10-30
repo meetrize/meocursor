@@ -13,7 +13,7 @@ final class MainWindowController: NSWindowController {
             .resizable,
             .fullSizeContentView,
         ]
-        let window = NSWindow(
+        let window = PortalWindow(
             contentRect: contentRect,
             styleMask: style,
             backing: .buffered,
@@ -24,7 +24,9 @@ final class MainWindowController: NSWindowController {
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
         window.backgroundColor = Theme.background
-        window.minSize = NSSize(width: 280, height: 220)
+        // Vertical toolbar strip ≈ traffic-lights width (`PortalWindow` ignores AL inflation).
+        window.minSize = NSSize(width: 52, height: 120)
+        window.contentMinSize = NSSize(width: 52, height: 120)
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.isReleasedWhenClosed = false
         window.toolbar = nil
@@ -91,6 +93,9 @@ final class MainWindowController: NSWindowController {
         root.header.onTogglePin = { [weak self] pinned in
             self?.applyPinnedOnTop(pinned, persist: true)
         }
+        root.header.onRefresh = { [weak self] in
+            self?.menuRefresh(nil)
+        }
 
         restoreOrCenter(window)
         applyPinnedOnTop(Preferences.windowPinnedOnTop, persist: false)
@@ -120,7 +125,13 @@ final class MainWindowController: NSWindowController {
     }
 
     @objc func menuRefresh(_ sender: Any?) {
+        NSLog("[MeoCursor] manual refresh")
         viewModel.forceScan()
+        // Immediate chrome feedback while the async scan runs.
+        var snap = viewModel.snapshot
+        snap.errorMessage = nil
+        portalView.footer.setScanningHint("正在重新检测…")
+        portalView.header.flashRefresh()
     }
 
     private func restoreOrCenter(_ window: NSWindow) {
@@ -128,7 +139,7 @@ final class MainWindowController: NSWindowController {
         if window.setFrameUsingName("MeoCursor.MainPortal") {
             let frame = window.frame
             let visible = NSScreen.screens.map(\.visibleFrame).first { $0.intersects(frame) }
-            if frame.width >= 280, frame.height >= 220, visible != nil {
+            if frame.width >= 52, frame.height >= 120, visible != nil {
                 return
             }
         }

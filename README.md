@@ -61,7 +61,7 @@ INSTALL_DIR="$HOME/Applications" ./Scripts/install.sh
 | 清除过滤 | Activity 标题旁「清除过滤」 |
 | 悬停会话行 | 完整提示词 / AI 回答（tooltip） |
 | 点击会话行 | Finder 定位对应 `.jsonl` |
-| ⌘R | 强制立即扫描 |
+| 顶部刷新 / ⌘R / 显示 → 立即刷新 | 清空增长基线并强制立即重扫（修复偶发卡住的忙碌/空闲） |
 | ⌘W / 关窗 | 退出应用 |
 
 切换 IDE 窗口需要 **辅助功能** 权限（系统设置 → 隐私与安全性 → 辅助功能 → 勾选 MeoCursor）。

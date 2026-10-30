@@ -37,6 +37,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         true
     }
 
+    @objc func menuRefresh(_ sender: Any?) {
+        mainWindowController?.menuRefresh(sender)
+    }
+
     // MARK: - Menu
 
     private func installMainMenu() {
@@ -88,11 +92,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mainMenu.addItem(viewMenuItem)
         let viewMenu = NSMenu(title: "显示")
         viewMenuItem.submenu = viewMenu
-        viewMenu.addItem(
-            withTitle: "立即刷新",
-            action: #selector(MainWindowController.menuRefresh(_:)),
+        let refreshItem = NSMenuItem(
+            title: "立即刷新",
+            action: #selector(menuRefresh(_:)),
             keyEquivalent: "r"
         )
+        refreshItem.target = self
+        viewMenu.addItem(refreshItem)
         viewMenu.addItem(NSMenuItem.separator())
         viewMenu.addItem(
             withTitle: "进入全屏",
