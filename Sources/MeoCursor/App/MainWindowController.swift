@@ -24,7 +24,7 @@ final class MainWindowController: NSWindowController {
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
         window.backgroundColor = Theme.background
-        window.minSize = NSSize(width: 960, height: 600)
+        window.minSize = NSSize(width: 420, height: 320)
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.isReleasedWhenClosed = false
         window.toolbar = nil

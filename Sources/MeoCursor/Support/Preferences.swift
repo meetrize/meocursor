@@ -127,6 +127,15 @@ enum Preferences {
         set { defaults.set(newValue, forKey: Keys.windowPinnedOnTop) }
     }
 
+    /// Show the right column (activity / evolution / composer). Default on.
+    static var activityPanelVisible: Bool {
+        get {
+            if defaults.object(forKey: Keys.activityPanelVisible) == nil { return true }
+            return defaults.bool(forKey: Keys.activityPanelVisible)
+        }
+        set { defaults.set(newValue, forKey: Keys.activityPanelVisible) }
+    }
+
     private enum Keys {
         static let showClosed = "meocursor.showClosedProjectSessions"
         static let projectsRatio = "meocursor.projectsColumnRatio"
@@ -139,5 +148,6 @@ enum Preferences {
         static let composerPanelHeight = "meocursor.composerPanelHeight"
         static let evolutionFixedSectionRatio = "meocursor.evolutionFixedSectionRatio"
         static let windowPinnedOnTop = "meocursor.windowPinnedOnTop"
+        static let activityPanelVisible = "meocursor.activityPanelVisible"
     }
 }

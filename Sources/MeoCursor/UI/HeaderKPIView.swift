@@ -9,6 +9,8 @@ final class HeaderKPIView: NSView {
 
     /// Invoked when the user toggles the pin (always-on-top) control.
     var onTogglePin: ((Bool) -> Void)?
+    /// Invoked when the user toggles the right activity panel.
+    var onToggleActivityPanel: ((Bool) -> Void)?
 
     private let brandLabel = NSTextField(labelWithString: "MeoCursor")
     private let liveDot = PulseDotView()
@@ -20,8 +22,10 @@ final class HeaderKPIView: NSView {
     private let busyCaption = NSTextField(labelWithString: "忙碌")
     private let sessionsValue = NSTextField(labelWithString: "0")
     private let sessionsCaption = NSTextField(labelWithString: "会话")
+    private let activityPanelButton = NSButton()
     private let pinButton = NSButton()
     private var isPinned = false
+    private var isActivityPanelVisible = true
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -46,6 +50,7 @@ final class HeaderKPIView: NSView {
             value.textColor = Theme.primaryText
         }
 
+        configureActivityPanelButton()
         configurePinButton()
 
         let stack = NSStackView(views: [
@@ -61,6 +66,7 @@ final class HeaderKPIView: NSView {
             spacer(width: 18),
             metricInline(sessionsCaption, sessionsValue),
             spacer(width: 14),
+            activityPanelButton,
             pinButton,
         ])
         stack.orientation = .horizontal
@@ -80,6 +86,8 @@ final class HeaderKPIView: NSView {
             stack.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -0.5),
             liveDot.widthAnchor.constraint(equalToConstant: 8),
             liveDot.heightAnchor.constraint(equalToConstant: 8),
+            activityPanelButton.widthAnchor.constraint(equalToConstant: 26),
+            activityPanelButton.heightAnchor.constraint(equalToConstant: 26),
             pinButton.widthAnchor.constraint(equalToConstant: 26),
             pinButton.heightAnchor.constraint(equalToConstant: 26),
             hairline.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -88,6 +96,7 @@ final class HeaderKPIView: NSView {
             hairline.heightAnchor.constraint(equalToConstant: 1),
         ])
 
+        setActivityPanelVisible(Preferences.activityPanelVisible, notify: false)
         setPinned(Preferences.windowPinnedOnTop, notify: false)
     }
 
@@ -114,6 +123,28 @@ final class HeaderKPIView: NSView {
         }
     }
 
+    func setActivityPanelVisible(_ visible: Bool, notify: Bool = true) {
+        isActivityPanelVisible = visible
+        refreshActivityPanelAppearance()
+        if notify {
+            onToggleActivityPanel?(visible)
+        }
+    }
+
+    private func configureActivityPanelButton() {
+        activityPanelButton.bezelStyle = .inline
+        activityPanelButton.isBordered = false
+        activityPanelButton.setButtonType(.toggle)
+        activityPanelButton.imagePosition = .imageOnly
+        activityPanelButton.focusRingType = .none
+        activityPanelButton.target = self
+        activityPanelButton.action = #selector(activityPanelClicked(_:))
+        activityPanelButton.toolTip = "隐藏右侧面板"
+        if #available(macOS 11.0, *) {
+            activityPanelButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
+        }
+    }
+
     private func configurePinButton() {
         pinButton.bezelStyle = .inline
         pinButton.isBordered = false
@@ -128,8 +159,24 @@ final class HeaderKPIView: NSView {
         }
     }
 
+    @objc private func activityPanelClicked(_ sender: NSButton) {
+        setActivityPanelVisible(!isActivityPanelVisible, notify: true)
+    }
+
     @objc private func pinClicked(_ sender: NSButton) {
         setPinned(!isPinned, notify: true)
+    }
+
+    private func refreshActivityPanelAppearance() {
+        if #available(macOS 11.0, *) {
+            let label = isActivityPanelVisible ? "隐藏右侧面板" : "显示右侧面板"
+            activityPanelButton.image = NSImage(systemSymbolName: "sidebar.right", accessibilityDescription: label)
+        } else {
+            activityPanelButton.title = isActivityPanelVisible ? "▷" : "◁"
+        }
+        activityPanelButton.contentTintColor = isActivityPanelVisible ? Theme.busy : Theme.secondaryText
+        activityPanelButton.state = isActivityPanelVisible ? .on : .off
+        activityPanelButton.toolTip = isActivityPanelVisible ? "隐藏右侧面板" : "显示右侧面板"
     }
 
     private func refreshPinAppearance() {

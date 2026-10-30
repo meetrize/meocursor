@@ -8,10 +8,15 @@ final class PortalRootView: NSView {
 
     private let divider = SplitDividerView()
     private var projectsWidthConstraint: NSLayoutConstraint!
+    private var projectsTrailingConstraint: NSLayoutConstraint!
+    private var dividerWidthConstraint: NSLayoutConstraint!
+    private var activityLeadingConstraint: NSLayoutConstraint!
+    private var activityTrailingConstraint: NSLayoutConstraint!
     private var isDraggingSplit = false
+    private var isActivityPanelVisible = true
 
-    private static let minProjectsWidth: CGFloat = 260
-    private static let minActivityWidth: CGFloat = 320
+    private static let minProjectsWidth: CGFloat = 200
+    private static let minActivityWidth: CGFloat = 240
     private static let dividerHitWidth: CGFloat = 8
 
     override init(frame frameRect: NSRect) {
@@ -25,6 +30,12 @@ final class PortalRootView: NSView {
         }
 
         projectsWidthConstraint = projects.widthAnchor.constraint(equalToConstant: 420)
+        projectsTrailingConstraint = projects.trailingAnchor.constraint(equalTo: trailingAnchor)
+        projectsTrailingConstraint.priority = .required
+        projectsTrailingConstraint.isActive = false
+        dividerWidthConstraint = divider.widthAnchor.constraint(equalToConstant: Self.dividerHitWidth)
+        activityLeadingConstraint = activity.leadingAnchor.constraint(equalTo: divider.trailingAnchor)
+        activityTrailingConstraint = activity.trailingAnchor.constraint(equalTo: trailingAnchor)
 
         NSLayoutConstraint.activate([
             header.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -45,10 +56,10 @@ final class PortalRootView: NSView {
             divider.leadingAnchor.constraint(equalTo: projects.trailingAnchor),
             divider.topAnchor.constraint(equalTo: header.bottomAnchor),
             divider.bottomAnchor.constraint(equalTo: footer.topAnchor),
-            divider.widthAnchor.constraint(equalToConstant: Self.dividerHitWidth),
+            dividerWidthConstraint,
 
-            activity.leadingAnchor.constraint(equalTo: divider.trailingAnchor),
-            activity.trailingAnchor.constraint(equalTo: trailingAnchor),
+            activityLeadingConstraint,
+            activityTrailingConstraint,
             activity.topAnchor.constraint(equalTo: header.bottomAnchor),
             activity.bottomAnchor.constraint(equalTo: footer.topAnchor),
         ])
@@ -60,6 +71,12 @@ final class PortalRootView: NSView {
             self?.isDraggingSplit = false
             self?.persistSplitRatio()
         }
+
+        header.onToggleActivityPanel = { [weak self] visible in
+            self?.setActivityPanelVisible(visible, persist: true)
+        }
+        setActivityPanelVisible(Preferences.activityPanelVisible, persist: false)
+        header.setActivityPanelVisible(Preferences.activityPanelVisible, notify: false)
     }
 
     @available(*, unavailable)
@@ -70,7 +87,9 @@ final class PortalRootView: NSView {
     override func layout() {
         super.layout()
         guard !isDraggingSplit, bounds.width > 0 else { return }
-        applyRatio(Preferences.projectsColumnRatio)
+        if isActivityPanelVisible {
+            applyRatio(Preferences.projectsColumnRatio)
+        }
     }
 
     func apply(_ snapshot: PortalSnapshot) {
@@ -80,9 +99,38 @@ final class PortalRootView: NSView {
         footer.apply(snapshot)
     }
 
+    func setActivityPanelVisible(_ visible: Bool, persist: Bool) {
+        if persist {
+            Preferences.activityPanelVisible = visible
+        }
+        isActivityPanelVisible = visible
+        activity.isHidden = !visible
+        divider.isHidden = !visible
+
+        if visible {
+            projectsTrailingConstraint.isActive = false
+            projectsWidthConstraint.isActive = true
+            dividerWidthConstraint.constant = Self.dividerHitWidth
+            activityLeadingConstraint.isActive = true
+            activityTrailingConstraint.isActive = true
+            applyRatio(Preferences.projectsColumnRatio)
+        } else {
+            // Detach activity from the horizontal chain; projects fill the window.
+            activityLeadingConstraint.isActive = false
+            activityTrailingConstraint.isActive = false
+            dividerWidthConstraint.constant = 0
+            projectsWidthConstraint.isActive = false
+            projectsTrailingConstraint.isActive = true
+        }
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+        window?.invalidateCursorRects(for: divider)
+    }
+
     // MARK: - Split
 
     private func handleSplitDrag(_ x: CGFloat) {
+        guard isActivityPanelVisible else { return }
         isDraggingSplit = true
         let maxProjects = max(Self.minProjectsWidth, bounds.width - Self.minActivityWidth - Self.dividerHitWidth)
         let width = min(max(x, Self.minProjectsWidth), maxProjects)
@@ -93,12 +141,13 @@ final class PortalRootView: NSView {
     }
 
     private func persistSplitRatio() {
-        guard bounds.width > 0 else { return }
+        guard isActivityPanelVisible, bounds.width > 0 else { return }
         let ratio = projectsWidthConstraint.constant / bounds.width
         Preferences.projectsColumnRatio = min(max(ratio, 0.2), 0.8)
     }
 
     private func applyRatio(_ ratio: CGFloat) {
+        guard isActivityPanelVisible else { return }
         let maxProjects = max(Self.minProjectsWidth, bounds.width - Self.minActivityWidth - Self.dividerHitWidth)
         let width = min(max(bounds.width * ratio, Self.minProjectsWidth), maxProjects)
         if abs(projectsWidthConstraint.constant - width) > 0.5 {
@@ -126,16 +175,19 @@ private final class SplitDividerView: NSView {
     override var mouseDownCanMoveWindow: Bool { false }
 
     override func resetCursorRects() {
+        guard !isHidden else { return }
         addCursorRect(bounds, cursor: .resizeLeftRight)
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        guard !isHidden, bounds.width > 0 else { return }
         Theme.divider.setFill()
         let line = NSRect(x: bounds.midX - 0.5, y: bounds.minY, width: 1, height: bounds.height)
         line.fill()
     }
 
     override func mouseDown(with event: NSEvent) {
+        guard !isHidden else { return }
         guard let window else {
             emitDrag(event)
             return
