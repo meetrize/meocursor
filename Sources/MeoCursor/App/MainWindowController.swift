@@ -77,13 +77,31 @@ final class MainWindowController: NSWindowController {
             }
         }
 
+        root.header.onTogglePin = { [weak self] pinned in
+            self?.applyPinnedOnTop(pinned, persist: true)
+        }
+
         restoreOrCenter(window)
+        applyPinnedOnTop(Preferences.windowPinnedOnTop, persist: false)
+        root.header.setPinned(Preferences.windowPinnedOnTop, notify: false)
     }
 
     func startMonitoring() {
         viewModel.start()
         portalView.apply(viewModel.snapshot)
         window?.makeKeyAndOrderFront(nil)
+    }
+
+    /// Float above other apps when pinned; restore normal window level when unpinned.
+    private func applyPinnedOnTop(_ pinned: Bool, persist: Bool) {
+        if persist {
+            Preferences.windowPinnedOnTop = pinned
+        }
+        guard let window else { return }
+        window.level = pinned ? .floating : .normal
+        if pinned {
+            window.orderFrontRegardless()
+        }
     }
 
     func stopMonitoring() {

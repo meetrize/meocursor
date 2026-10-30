@@ -7,6 +7,9 @@ final class HeaderKPIView: NSView {
     static let trafficLightClearance: CGFloat = 86
     static let preferredHeight: CGFloat = 36
 
+    /// Invoked when the user toggles the pin (always-on-top) control.
+    var onTogglePin: ((Bool) -> Void)?
+
     private let brandLabel = NSTextField(labelWithString: "MeoCursor")
     private let liveDot = PulseDotView()
     private let liveLabel = NSTextField(labelWithString: "在线")
@@ -17,6 +20,8 @@ final class HeaderKPIView: NSView {
     private let busyCaption = NSTextField(labelWithString: "忙碌")
     private let sessionsValue = NSTextField(labelWithString: "0")
     private let sessionsCaption = NSTextField(labelWithString: "会话")
+    private let pinButton = NSButton()
+    private var isPinned = false
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -41,6 +46,8 @@ final class HeaderKPIView: NSView {
             value.textColor = Theme.primaryText
         }
 
+        configurePinButton()
+
         let stack = NSStackView(views: [
             brandLabel,
             spacer(width: 14),
@@ -53,6 +60,8 @@ final class HeaderKPIView: NSView {
             metricInline(busyCaption, busyValue),
             spacer(width: 18),
             metricInline(sessionsCaption, sessionsValue),
+            spacer(width: 14),
+            pinButton,
         ])
         stack.orientation = .horizontal
         stack.alignment = .centerY
@@ -67,15 +76,19 @@ final class HeaderKPIView: NSView {
         NSLayoutConstraint.activate([
             // Clear traffic lights; stay vertically centered in the slim bar.
             stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.trafficLightClearance),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
             stack.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -0.5),
             liveDot.widthAnchor.constraint(equalToConstant: 8),
             liveDot.heightAnchor.constraint(equalToConstant: 8),
+            pinButton.widthAnchor.constraint(equalToConstant: 26),
+            pinButton.heightAnchor.constraint(equalToConstant: 26),
             hairline.leadingAnchor.constraint(equalTo: leadingAnchor),
             hairline.trailingAnchor.constraint(equalTo: trailingAnchor),
             hairline.bottomAnchor.constraint(equalTo: bottomAnchor),
             hairline.heightAnchor.constraint(equalToConstant: 1),
         ])
+
+        setPinned(Preferences.windowPinnedOnTop, notify: false)
     }
 
     @available(*, unavailable)
@@ -91,6 +104,44 @@ final class HeaderKPIView: NSView {
         busyValue.stringValue = "\(snapshot.kpi.busyCount)"
         busyValue.textColor = snapshot.kpi.busyCount > 0 ? Theme.busy : Theme.primaryText
         sessionsValue.stringValue = "\(snapshot.kpi.sessionCount)"
+    }
+
+    func setPinned(_ pinned: Bool, notify: Bool = true) {
+        isPinned = pinned
+        refreshPinAppearance()
+        if notify {
+            onTogglePin?(pinned)
+        }
+    }
+
+    private func configurePinButton() {
+        pinButton.bezelStyle = .inline
+        pinButton.isBordered = false
+        pinButton.setButtonType(.toggle)
+        pinButton.imagePosition = .imageOnly
+        pinButton.focusRingType = .none
+        pinButton.target = self
+        pinButton.action = #selector(pinClicked(_:))
+        pinButton.toolTip = "钉在最上层"
+        if #available(macOS 11.0, *) {
+            pinButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
+        }
+    }
+
+    @objc private func pinClicked(_ sender: NSButton) {
+        setPinned(!isPinned, notify: true)
+    }
+
+    private func refreshPinAppearance() {
+        let symbol = isPinned ? "pin.fill" : "pin"
+        if #available(macOS 11.0, *) {
+            pinButton.image = NSImage(systemSymbolName: symbol, accessibilityDescription: isPinned ? "取消钉住" : "钉在最上层")
+        } else {
+            pinButton.title = isPinned ? "●" : "○"
+        }
+        pinButton.contentTintColor = isPinned ? Theme.busy : Theme.secondaryText
+        pinButton.state = isPinned ? .on : .off
+        pinButton.toolTip = isPinned ? "取消钉住（恢复普通层级）" : "钉在最上层"
     }
 
     /// Horizontal metric: `项目  5`

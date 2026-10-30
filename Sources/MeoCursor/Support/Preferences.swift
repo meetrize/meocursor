@@ -121,6 +121,12 @@ enum Preferences {
         set { defaults.set(Double(min(max(newValue, 0.12), 0.8)), forKey: Keys.evolutionFixedSectionRatio) }
     }
 
+    /// Keep the main portal window above other apps (floating level).
+    static var windowPinnedOnTop: Bool {
+        get { defaults.bool(forKey: Keys.windowPinnedOnTop) }
+        set { defaults.set(newValue, forKey: Keys.windowPinnedOnTop) }
+    }
+
     private enum Keys {
         static let showClosed = "meocursor.showClosedProjectSessions"
         static let projectsRatio = "meocursor.projectsColumnRatio"
@@ -132,5 +138,6 @@ enum Preferences {
         static let evolutionPanelHeight = "meocursor.evolutionPanelHeight"
         static let composerPanelHeight = "meocursor.composerPanelHeight"
         static let evolutionFixedSectionRatio = "meocursor.evolutionFixedSectionRatio"
+        static let windowPinnedOnTop = "meocursor.windowPinnedOnTop"
     }
 }
