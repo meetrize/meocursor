@@ -2,7 +2,9 @@
 
 > 产品：在现有 macOS Portal 之外，增加 **原生 Android App**，通过公网/可控中转服务远程查看本机 Cursor 项目状态、会话摘要，并向 Mac 端投递提示词  
 > 技术建议：Android Kotlin + 中转服务（Go / Node / Cloudflare Worker 任选）+ MeoCursor 内嵌「Bridge Agent」  
-> 状态：**方案稿**（2026-10-30）— 未实现  
+> 状态：**开发中**（2026-10-30）— Relay + Mac Bridge + Android 骨架已落地  
+> 工程：[`meocursor_app`](../../meocursor_app)（Relay / Android）；Mac Bridge 在本仓 `Sources/MeoCursor/Bridge/`  
+> 协议：[`meocursor_app/docs/protocol.md`](../../meocursor_app/docs/protocol.md)  
 > 关联：[`design.md`](./design.md) · [`phase1-plan.md`](./phase1-plan.md) · [`evolution-plan.md`](./evolution-plan.md) · [`toolbar-mode-plan.md`](./toolbar-mode-plan.md)
 
 ---
@@ -81,16 +83,19 @@
 |---|------|------|------|
 | 1 | 网络拓扑 | **Mac Outbound + 公网 Relay** | 仅同 Wi‑Fi 局域网；或 Tailscale 直连 |
 | 2 | 实时通道 | **WebSocket（双向）** + REST 补拉 | 纯轮询（简单但费电） |
-| 3 | 中转实现 | **Go（推荐）或 Node（Fastify）** 单二进制 / 单服务 | Cloudflare Durable Objects（更省运维，冷启动需验证） |
-| 4 | Android | **Kotlin + Jetpack Compose** | Flutter（跨端快，但你只要 Android） |
-| 5 | 配对 | **Mac 显示短码 / QR → 手机扫码绑定 device** | 账号密码体系（过重） |
-| 6 | 鉴权 | 配对后发 **device token**（手机）+ **agent token**（Mac） | JWT + refresh |
-| 7 | 对话正文上云 | **默认可选关闭**；开启才上传 prompt/answer 摘要 | 永远只传元数据（可用性差） |
-| 8 | 提示词执行 | 复用现有 AX 粘贴发送；失败回传明确错误码 | 剪贴板队列「待人工粘贴」（降级） |
-| 9 | Mac 离线 | 手机只读缓存快照 + 醒目「Mac 离线」；发送入队有限时长 | 无限队列（易过期误发） |
-| 10 | 仓库形态 | **本仓 `docs` 定方案**；代码可 `relay/` + `android/` 子目录或独立仓 | monorepo 强制一体 |
-| 11 | TLS | 全链路 **WSS/HTTPS**；自建可用 Caddy/Nginx 反代 | 明文仅限本机调试 |
-| 12 | 多 Mac | 一账号多 Agent，手机可切换「哪台 Mac」 | MVP 可先单 Mac |
+| 3 | 中转实现 | **Node.js（已实现）** — 本机无 Go | 日后可换 Go |
+| 4 | Android | **Kotlin + Jetpack Compose**（`meocursor_app/android`） | — |
+| 5 | 配对 | **Mac 短码 → 手机手动输入**（QR 可后补） | — |
+| 6 | 鉴权 | **device token + agent token**（Keychain / DataStore） | — |
+| 7 | 对话正文上云 | **默认开 L1 摘要**（Mac 偏好可关） | — |
+| 8 | 提示词执行 | 复用 AX `sendPrompt` | — |
+| 9 | Mac 离线 | 醒目离线 + 命令失败 `agent_offline`；TTL 120s | — |
+| 10 | 仓库形态 | **`meocursor_app` 独立仓放 Relay/Android**；Bridge 在本仓 | — |
+| 11 | TLS | 生产 WSS；**本机明文 `http://127.0.0.1:8787` 联调** | — |
+| 12 | 多 Mac | MVP **单 Mac** | P1 |
+| 13 | 打开历史项目 | **纳入 MVP**（`command.project.open`） | — |
+| 14 | 防睡眠 | **纳入 MVP**（在线时 `caffeinate -dims`，默开） | — |
+| 15 | 公网 | 用户已有服务器与域名；部署见 `meocursor_app/docs/deploy.md` | — |
 
 ---
 
@@ -797,14 +802,16 @@ Token **必须进 Keychain**，不要明文 UserDefaults。
 
 ---
 
-## 13. 开放问题（实现前再拍板）
+## 13. 开放问题（已拍板）
 
-1. Relay 自建还是先用你已有的某台公网机器？域名是否就绪？  
-2. L1 对话摘要默认开还是默认关？  
-3. Android 工程放本仓 `android/` 还是独立仓？  
-4. MVP 是否包含「打开历史项目」？  
-5. 是否需要「防睡眠」作为默认推荐？  
-6. 中转语言选 Go 还是 Node（按你更熟的运维栈）？  
+| 问题 | 结论 |
+|------|------|
+| 公网 / 域名 | 用户已有；先本机 `:8787` 联调，再按 `deploy.md` 上公网 |
+| L1 摘要默认 | **开**（Mac 可关） |
+| 工程位置 | **`/Users/meetrice/Projects/meocursor_app`** |
+| 打开历史项目 | **做** |
+| 防睡眠 | **做**，默认开 |
+| 中转语言 | **Node**（本机无 Go） |
 
 ---
 

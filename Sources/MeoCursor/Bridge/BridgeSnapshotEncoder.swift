@@ -1,0 +1,86 @@
+import Foundation
+
+enum BridgeSnapshotEncoder {
+    static func encode(_ snap: PortalSnapshot, includeBody: Bool, maxPreviewChars: Int) -> [String: Any] {
+        let presence: String
+        switch snap.presence {
+        case .notRunning: presence = "notRunning"
+        case .runningNoWorkspace: presence = "runningNoWorkspace"
+        case .running: presence = "running"
+        }
+
+        let projects: [[String: Any]] = snap.projects.map { p in
+            var row: [String: Any] = [
+                "id": p.id,
+                "label": p.label,
+                "activity": activityString(p.activity),
+                "sessionCount": p.sessionCount,
+            ]
+            if let t = p.lastActivityAt {
+                row["lastActivityAt"] = Int(t.timeIntervalSince1970)
+            }
+            return row
+        }
+
+        let historical: [[String: Any]] = snap.historicalProjects.map { h in
+            ["id": h.id, "label": h.label]
+        }
+
+        let feed: [[String: Any]] = snap.feed.map { s in
+            var row: [String: Any] = [
+                "id": s.id,
+                "projectId": s.projectLabel,
+                "modifiedAt": Int(s.modifiedAt.timeIntervalSince1970),
+                "turnStatus": turnString(s.turnStatus),
+                "open": s.projectCurrentlyOpen,
+            ]
+            if includeBody {
+                row["promptPreview"] = truncate(s.lastPrompt, maxPreviewChars)
+                row["answerPreview"] = truncate(s.lastAnswer, maxPreviewChars)
+            } else {
+                row["promptPreview"] = ""
+                row["answerPreview"] = ""
+            }
+            return row
+        }
+
+        return [
+            "presence": presence,
+            "kpi": [
+                "projects": snap.kpi.projectCount,
+                "busy": snap.kpi.busyCount,
+                "stale": snap.kpi.staleCount,
+                "sessions": snap.kpi.sessionCount,
+            ],
+            "projects": projects,
+            "historical": historical,
+            "feed": feed,
+            "privacy": [
+                "includeBody": includeBody,
+                "maxPreviewChars": maxPreviewChars,
+            ],
+        ]
+    }
+
+    private static func activityString(_ a: ProjectActivity) -> String {
+        switch a {
+        case .busy: return "busy"
+        case .stale: return "stale"
+        case .idle: return "idle"
+        }
+    }
+
+    private static func turnString(_ t: TurnStatus) -> String {
+        switch t {
+        case .streaming: return "streaming"
+        case .ended: return "ended"
+        case .idleUnknown: return "idleUnknown"
+        }
+    }
+
+    private static func truncate(_ s: String, _ max: Int) -> String {
+        guard max > 0, s.count > max else { return s }
+        let idx = s.index(s.startIndex, offsetBy: max)
+        return String(s[..<idx]) + "…"
+    }
+}

@@ -33,6 +33,8 @@ final class ToolbarModeView: NSView {
     private var chipViews: [String: ToolbarProjectChipView] = [:]
     private var projects: [CursorProject] = []
     private var historicalProjects: [HistoricalProject] = []
+    /// project label → newest sessions (capped), built from the last snapshot feed.
+    private var sessionsByLabel: [String: [TranscriptSession]] = [:]
     private var filteredProjectID: String?
     private var isPinned = false
     private var isTransparent = false
@@ -157,6 +159,7 @@ final class ToolbarModeView: NSView {
     }
 
     override func mouseExited(with event: NSEvent) {
+        ToolbarSessionHoverPanel.shared.hideImmediately()
         guard isTransparent else { return }
         onHoverWhileTransparent?(false)
     }
@@ -173,9 +176,25 @@ final class ToolbarModeView: NSView {
         historicalProjects = snapshot.historicalProjects
         filteredProjectID = snapshot.filteredProjectID
         projects = Self.sortedForToolbar(snapshot.projects)
+        sessionsByLabel = Self.indexRecentSessions(snapshot.feed)
         rebuildChipsIfNeeded()
         refreshChipSelection()
         needsLayout = true
+    }
+
+    private static func indexRecentSessions(_ feed: [TranscriptSession]) -> [String: [TranscriptSession]] {
+        var map: [String: [TranscriptSession]] = [:]
+        map.reserveCapacity(8)
+        for session in feed {
+            map[session.projectLabel, default: []].append(session)
+        }
+        for (label, list) in map {
+            map[label] = Array(
+                list.sorted { $0.modifiedAt > $1.modifiedAt }
+                    .prefix(ToolbarSessionHoverPanel.maxSessions)
+            )
+        }
+        return map
     }
 
     func setPinned(_ pinned: Bool, notify: Bool = true) {
@@ -204,13 +223,14 @@ final class ToolbarModeView: NSView {
         let existing = chipStack.arrangedSubviews.compactMap { ($0 as? ToolbarProjectChipView)?.projectID }
         if existing == ids {
             for project in projects {
-                chipViews[project.id]?.apply(project, selected: project.id == filteredProjectID)
+                applyChip(chipViews[project.id], project: project)
             }
             emptyChipsLabel.isHidden = !projects.isEmpty
             chipScroll.isHidden = projects.isEmpty
             return
         }
 
+        ToolbarSessionHoverPanel.shared.hideImmediately()
         for view in chipStack.arrangedSubviews {
             chipStack.removeArrangedSubview(view)
             view.removeFromSuperview()
@@ -219,9 +239,12 @@ final class ToolbarModeView: NSView {
 
         for project in projects {
             let chip = ToolbarProjectChipView(frame: .zero)
-            chip.apply(project, selected: project.id == filteredProjectID)
             let id = project.id
-            chip.onClick = { [weak self] in self?.onSelectProject?(id) }
+            chip.onClick = { [weak self] in
+                ToolbarSessionHoverPanel.shared.hideImmediately()
+                self?.onSelectProject?(id)
+            }
+            applyChip(chip, project: project)
             chipStack.addArrangedSubview(chip)
             chipViews[id] = chip
         }
@@ -231,9 +254,18 @@ final class ToolbarModeView: NSView {
         overflowProjects = []
     }
 
+    private func applyChip(_ chip: ToolbarProjectChipView?, project: CursorProject) {
+        guard let chip else { return }
+        chip.apply(
+            project,
+            selected: project.id == filteredProjectID,
+            recentSessions: sessionsByLabel[project.label] ?? []
+        )
+    }
+
     private func refreshChipSelection() {
         for project in projects {
-            chipViews[project.id]?.apply(project, selected: project.id == filteredProjectID)
+            applyChip(chipViews[project.id], project: project)
         }
     }
 
@@ -502,8 +534,11 @@ final class ToolbarModeView: NSView {
 
 private final class ToolbarProjectChipView: ProjectClickableView {
     private(set) var projectID: String = ""
-    private let dot = PulseDotView()
+    private var projectLabel: String = ""
+    private var recentSessions: [TranscriptSession] = []
+    private let statusMark = BusyStatusView()
     private let nameLabel = NSTextField(labelWithString: "")
+    private var hoverTracking: NSTrackingArea?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -518,7 +553,7 @@ private final class ToolbarProjectChipView: ProjectClickableView {
         nameLabel.lineBreakMode = .byTruncatingMiddle
         nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        let stack = NSStackView(views: [dot, nameLabel])
+        let stack = NSStackView(views: [statusMark, nameLabel])
         stack.orientation = .horizontal
         stack.spacing = 5
         stack.alignment = .centerY
@@ -529,8 +564,8 @@ private final class ToolbarProjectChipView: ProjectClickableView {
             stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             stack.centerYAnchor.constraint(equalTo: centerYAnchor),
-            dot.widthAnchor.constraint(equalToConstant: 8),
-            dot.heightAnchor.constraint(equalToConstant: 8),
+            statusMark.widthAnchor.constraint(equalToConstant: 12),
+            statusMark.heightAnchor.constraint(equalToConstant: 12),
             heightAnchor.constraint(equalToConstant: ToolbarModeView.controlHeight),
             widthAnchor.constraint(lessThanOrEqualToConstant: 140),
         ])
@@ -541,20 +576,48 @@ private final class ToolbarProjectChipView: ProjectClickableView {
 
     override var intrinsicContentSize: NSSize {
         let textWidth = nameLabel.intrinsicContentSize.width
-        let w = min(140, max(56, 8 + 8 + 5 + textWidth + 8))
+        let w = min(140, max(56, 8 + 12 + 5 + textWidth + 8))
         return NSSize(width: w, height: ToolbarModeView.controlHeight)
     }
 
-    func apply(_ project: CursorProject, selected: Bool) {
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTracking { removeTrackingArea(hoverTracking) }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        hoverTracking = area
+        addTrackingArea(area)
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        ToolbarSessionHoverPanel.shared.scheduleShow(
+            sessions: recentSessions,
+            projectLabel: projectLabel,
+            relativeTo: self
+        )
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        ToolbarSessionHoverPanel.shared.scheduleHide(for: self)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        ToolbarSessionHoverPanel.shared.hideImmediately()
+        super.mouseDown(with: event)
+    }
+
+    func apply(_ project: CursorProject, selected: Bool, recentSessions: [TranscriptSession]) {
         projectID = project.id
+        projectLabel = project.label
+        self.recentSessions = recentSessions
         nameLabel.stringValue = project.label
-        toolTip = "\(project.label) · \(project.activity.shortLabel) — 点击切换到 Cursor"
-        let busy = project.activity.isBusy
-        dot.setActive(busy, color: Theme.activityColor(project.activity))
-        if !busy {
-            dot.layer?.backgroundColor = Theme.activityColor(project.activity).cgColor
-            dot.layer?.opacity = 1
-        }
+        // Hover panel replaces a long tooltip; keep a short click hint only.
+        toolTip = "点击切换到 Cursor"
+        statusMark.apply(activity: project.activity)
         layer?.borderColor = selected ? Theme.busy.withAlphaComponent(0.7).cgColor : Theme.divider.cgColor
         layer?.borderWidth = selected ? 1.5 : 1
         layer?.backgroundColor = selected

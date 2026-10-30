@@ -70,9 +70,8 @@ final class TranscriptIndexer {
             let label = PathSlug.resolveLabel(slug: slug, openLabels: openLabels)
             let sideReason = sideHotBySlug[slug]
             let sideHot = sideReason != nil
-            if sideHot, openLabels.contains(label) {
-                growingLabels.insert(label)
-            }
+            // Do not insert growingLabels from sideHot here — wait until transcript
+            // turns are classified, then only sustain Busy for live turns.
 
             for entry in limited {
                 let pathKey = entry.url.path
@@ -90,26 +89,60 @@ final class TranscriptIndexer {
 
                 // --- Busy signals ---
                 //
-                // Soft open turn: last complete JSON is not turn_ended, and either
-                // recently touched, still buffering, or side tools/terminals are hot.
-                // Cap quiet open turns so abandoned chats without turn_ended don't stick Busy.
+                // Soft-ended: complete assistant tail that has been *quiet* long enough.
+                // Do NOT soft-end merely because the last complete line is assistant —
+                // streaming chats emit many complete assistant rows; on first launch
+                // there is also no size delta yet, which previously forced Idle mid-chat.
+                let softEndedAssistant =
+                    inspectOK
+                    && !tail.sawTurnEnded
+                    && !incomplete
+                    && !delta
+                    && tail.lastLineKind == "assistant"
+                    && age > MCConfig.assistantSoftEndGrace
+
+                // Fresh assistant activity (still streaming or just finished a chunk).
+                let recentAssistant =
+                    inspectOK
+                    && !tail.sawTurnEnded
+                    && !softEndedAssistant
+                    && tail.lastLineKind == "assistant"
+                    && age <= MCConfig.assistantSoftEndGrace
+
+                // Waiting for the model: last complete line is user.
+                let awaitingReply =
+                    inspectOK
+                    && !tail.sawTurnEnded
+                    && !softEndedAssistant
+                    && tail.lastLineKind == "user"
+                    && age <= MCConfig.openTurnSoftWindow
+
                 let openTurn =
                     inspectOK
                     && !tail.sawTurnEnded
+                    && !softEndedAssistant
                     && (
-                        age <= MCConfig.openTurnSoftWindow
+                        awaitingReply
+                        || recentAssistant
                         || incomplete
-                        || sideHot
+                        // Side tools sustain user-wait or still-fresh assistant turns.
+                        || (sideHot && (
+                            tail.lastLineKind == "user"
+                            || recentAssistant
+                            || incomplete
+                        ))
                     )
 
                 let hotGrowth =
                     inspectOK
                     && !tail.sawTurnEnded
+                    && !softEndedAssistant
                     && delta
                     && age <= MCConfig.growingWindow
                 let catchUpGrowth =
                     inspectOK
                     && !tail.sawTurnEnded
+                    && !softEndedAssistant
                     && delta
                     && sampleGap >= MCConfig.catchUpSampleGap
                     && age <= MCConfig.activeTurnWindow
@@ -129,7 +162,9 @@ final class TranscriptIndexer {
                 let bufferingAfterEnd = tail.sawTurnEnded && incomplete
                 let justGrew = hotGrowth || catchUpGrowth || postEndedGrowth || bufferingAfterEnd
                 let growing: Bool
-                if tail.sawTurnEnded {
+                if softEndedAssistant {
+                    growing = false
+                } else if tail.sawTurnEnded {
                     growing = postEndedGrowth || bufferingAfterEnd
                 } else if !inspectOK {
                     growing = false
@@ -138,7 +173,7 @@ final class TranscriptIndexer {
                 }
 
                 let nextEndedSize: Int64? = {
-                    if tail.sawTurnEnded && !incomplete {
+                    if (tail.sawTurnEnded || softEndedAssistant) && !incomplete {
                         return entry.size
                     }
                     // Keep prior anchor while the next line is still buffering.
@@ -160,6 +195,7 @@ final class TranscriptIndexer {
                     if openLabels.contains(label) {
                         let flags = [
                             openTurn ? "open" : nil,
+                            recentAssistant ? "asst" : nil,
                             hotGrowth ? "hot" : nil,
                             catchUpGrowth ? "catchup" : nil,
                             postEndedGrowth ? "pastEnded" : nil,
@@ -178,8 +214,9 @@ final class TranscriptIndexer {
                     justGrew: justGrew,
                     incomplete: incomplete,
                     age: age,
-                    sawEnded: tail.sawTurnEnded,
-                    inspectOK: inspectOK
+                    sawEnded: softEndedAssistant || tail.sawTurnEnded,
+                    inspectOK: inspectOK,
+                    softEndedAssistant: softEndedAssistant
                 )
 
                 let session = TranscriptSession(
@@ -215,34 +252,59 @@ final class TranscriptIndexer {
             let delta = sizeGrew || mtimeGrew
             let incomplete = tail.hasIncompleteTrailer
             let inspectOK = tail.lastLineKind != "error" && tail.lastLineKind != "missing"
+            let softEnded =
+                inspectOK
+                && !tail.sawTurnEnded
+                && !incomplete
+                && !delta
+                && tail.lastLineKind == "assistant"
+                && age > MCConfig.assistantSoftEndGrace
+            let recentAssistant =
+                inspectOK
+                && !tail.sawTurnEnded
+                && !softEnded
+                && tail.lastLineKind == "assistant"
+                && age <= MCConfig.assistantSoftEndGrace
             let openTurn =
                 inspectOK
                 && !tail.sawTurnEnded
-                && (age <= MCConfig.openTurnSoftWindow || incomplete || (sideHotBySlug[slug] != nil))
+                && !softEnded
+                && (
+                    (tail.lastLineKind == "user" && age <= MCConfig.openTurnSoftWindow)
+                    || recentAssistant
+                    || incomplete
+                    || (sideHotBySlug[slug] != nil && (
+                        tail.lastLineKind == "user" || recentAssistant
+                    ))
+                )
             let hot =
-                (inspectOK && !tail.sawTurnEnded && delta && age <= MCConfig.growingWindow)
+                (!softEnded && inspectOK && !tail.sawTurnEnded && delta && age <= MCConfig.growingWindow)
                 || incomplete
                 || (tail.sawTurnEnded && incomplete)
             samples[pathKey] = FileSample(
                 size: size,
                 mtime: mtime,
                 sampledAt: now,
-                sizeAtTurnEnded: tail.sawTurnEnded && !incomplete ? size : prev?.sizeAtTurnEnded
+                sizeAtTurnEnded: (tail.sawTurnEnded || softEnded) && !incomplete ? size : prev?.sizeAtTurnEnded
             )
             if openTurn || hot {
                 growingLabels.insert(label)
                 if !growthHints.contains(where: { $0.hasPrefix("\(label):") }) {
                     growthHints.append(
-                        "\(label):subagent:age=\(Int(age))s:ended=\(tail.sawTurnEnded ? 1 : 0):kind=\(tail.lastLineKind)"
+                        "\(label):subagent:age=\(Int(age))s:ended=\(tail.sawTurnEnded || softEnded ? 1 : 0):kind=\(tail.lastLineKind)"
                     )
                 }
             }
         }
 
-        // Open workspaces with hot side-channels but no (or only ended) transcript rows.
+        // Side-channels alone must not flip a project Busy when every transcript for
+        // that label looks soft-ended / idle — otherwise background `npm start` sticks Busy.
         for (slug, reason) in sideHotBySlug {
             let label = PathSlug.resolveLabel(slug: slug, openLabels: openLabels)
             guard openLabels.contains(label) else { continue }
+            let labelSessions = byLabel[label] ?? []
+            let anyLiveTurn = labelSessions.contains { $0.turnStatus == .streaming }
+            guard anyLiveTurn || labelSessions.isEmpty else { continue }
             growingLabels.insert(label)
             if !growthHints.contains(where: { $0.hasPrefix("\(label):") }) {
                 growthHints.append("\(label):side(\(reason)):age=0s:gap=-1s:ended=0:kind=side")
@@ -285,25 +347,26 @@ final class TranscriptIndexer {
         incomplete: Bool,
         age: TimeInterval,
         sawEnded: Bool,
-        inspectOK: Bool
+        inspectOK: Bool,
+        softEndedAssistant: Bool
     ) -> TurnStatus {
         if !inspectOK {
             // Don't invent an open turn from a decode failure (historical false-Busy).
-            if age <= MCConfig.staleWindow { return .idleUnknown }
             return .idleUnknown
+        }
+        if softEndedAssistant {
+            return .ended
         }
         if sawEnded && !justGrew && !incomplete {
             return .ended
         }
-        if openTurn || justGrew || incomplete {
+        if openTurn || justGrew || incomplete || growing {
             return .streaming
         }
         if sawEnded {
             return .ended
         }
-        if age <= MCConfig.staleWindow {
-            return .streaming
-        }
+        // Quiet non-ended tails are idle — do not keep streaming for staleWindow age alone.
         return .idleUnknown
     }
 
@@ -324,34 +387,33 @@ final class TranscriptIndexer {
         return nil
     }
 
-    /// Recent writes under `agent-tools` / `terminals` (top-level files).
+    /// Recent writes under `agent-tools` only.
+    /// Terminals are not judged by mtime alone (finished agent shells keep updating metadata).
     private func recentToolOrTerminalActivity(projectDir: URL, now: Date) -> String? {
         let fm = FileManager.default
-        for name in ["agent-tools", "terminals"] {
-            let dir = projectDir.appendingPathComponent(name, isDirectory: true)
-            var isDir: ObjCBool = false
-            guard fm.fileExists(atPath: dir.path, isDirectory: &isDir), isDir.boolValue else {
-                continue
-            }
-            guard let files = try? fm.contentsOfDirectory(
-                at: dir,
-                includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey],
-                options: [.skipsHiddenFiles]
-            ) else { continue }
+        let dir = projectDir.appendingPathComponent("agent-tools", isDirectory: true)
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: dir.path, isDirectory: &isDir), isDir.boolValue else {
+            return nil
+        }
+        guard let files = try? fm.contentsOfDirectory(
+            at: dir,
+            includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) else { return nil }
 
-            for file in files {
-                let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .contentModificationDateKey])
-                guard values?.isRegularFile == true else { continue }
-                let mtime = values?.contentModificationDate ?? .distantPast
-                if now.timeIntervalSince(mtime) <= MCConfig.sideActivityWindow {
-                    return name
-                }
+        for file in files {
+            let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .contentModificationDateKey])
+            guard values?.isRegularFile == true else { continue }
+            let mtime = values?.contentModificationDate ?? .distantPast
+            if now.timeIntervalSince(mtime) <= MCConfig.sideActivityWindow {
+                return "agent-tools"
             }
         }
         return nil
     }
 
-    /// Cursor terminal snapshot: header has `pid` but no `last_exit_code` while output is still fresh.
+    /// Cursor terminal snapshot still actively running (fresh output).
     private func hasRunningTerminal(projectDir: URL, now: Date) -> Bool {
         let dir = projectDir.appendingPathComponent("terminals", isDirectory: true)
         let fm = FileManager.default
@@ -370,31 +432,75 @@ final class TranscriptIndexer {
             let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .contentModificationDateKey])
             guard values?.isRegularFile == true else { continue }
             let mtime = values?.contentModificationDate ?? .distantPast
-            guard now.timeIntervalSince(mtime) <= MCConfig.terminalRunningWindow else { continue }
-            if terminalLooksRunning(file: file) {
+            let mtimeAge = now.timeIntervalSince(mtime)
+            guard mtimeAge <= MCConfig.terminalRunningWindow else { continue }
+            if terminalLooksRunning(file: file, now: now, mtimeAge: mtimeAge) {
                 return true
             }
         }
         return false
     }
 
-    /// Parse the `---` header block. Running commands omit `last_exit_code`.
-    private func terminalLooksRunning(file: URL) -> Bool {
+    /// Parse the `---` header block.
+    /// Supports classic shell headers (`last_exit_code`) and agent terminals (`status:`).
+    private func terminalLooksRunning(file: URL, now: Date, mtimeAge: TimeInterval) -> Bool {
         guard let handle = try? FileHandle(forReadingFrom: file) else { return false }
         defer { try? handle.close() }
-        let data = handle.readData(ofLength: 512)
+        let data = handle.readData(ofLength: 1024)
         guard let text = String(data: data, encoding: .utf8) else { return false }
         guard text.hasPrefix("---") else { return false }
         let after = text.dropFirst(3)
         guard let endRange = after.range(of: "\n---") else { return false }
         let header = String(after[..<endRange.lowerBound])
+
         var hasPid = false
         var hasExit = false
+        var status: String?
+        var startedAt: Date?
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let isoBasic = ISO8601DateFormatter()
+
         for line in header.split(whereSeparator: \.isNewline) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if trimmed.hasPrefix("pid:") { hasPid = true }
             if trimmed.hasPrefix("last_exit_code:") { hasExit = true }
+            if trimmed.hasPrefix("status:") {
+                status = trimmed.dropFirst("status:".count)
+                    .trimmingCharacters(in: .whitespaces)
+                    .lowercased()
+            }
+            if trimmed.hasPrefix("started_at:") {
+                let raw = trimmed.dropFirst("started_at:".count)
+                    .trimmingCharacters(in: .whitespaces)
+                startedAt = iso.date(from: raw) ?? isoBasic.date(from: raw)
+            }
         }
+
+        // Agent terminal schema: status succeeded/failed ⇒ done; running ⇒ maybe Busy.
+        if let status {
+            if status == "succeeded" || status == "failed" || status == "cancelled" || status == "canceled" {
+                return false
+            }
+            if status == "running" {
+                // Fresh output always counts.
+                if mtimeAge <= MCConfig.terminalRunningWindow {
+                    // Long-lived background servers: only count shortly after start,
+                    // unless the file is still being written very recently.
+                    if let startedAt {
+                        let startAge = now.timeIntervalSince(startedAt)
+                        if startAge > MCConfig.terminalFreshStartWindow
+                            && mtimeAge > MCConfig.growingWindow {
+                            return false
+                        }
+                    }
+                    return hasPid
+                }
+                return false
+            }
+        }
+
+        // Classic interactive shell: pid without exit code, while still fresh.
         return hasPid && !hasExit
     }
 

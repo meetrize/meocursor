@@ -186,6 +186,53 @@ enum Preferences {
         }
     }
 
+    // MARK: - Remote / Bridge
+
+    static var remoteEnabled: Bool {
+        get { defaults.bool(forKey: Keys.remoteEnabled) }
+        set { defaults.set(newValue, forKey: Keys.remoteEnabled) }
+    }
+
+    /// HTTP(S) base, e.g. `http://127.0.0.1:8787` or `https://relay.example.com`
+    static var relayBaseURL: String {
+        get {
+            let v = defaults.string(forKey: Keys.relayBaseURL)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let v, !v.isEmpty { return v.trimmingCharacters(in: CharacterSet(charactersIn: "/")) }
+            return "http://127.0.0.1:8787"
+        }
+        set {
+            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            defaults.set(trimmed, forKey: Keys.relayBaseURL)
+        }
+    }
+
+    /// Upload prompt/answer previews (L1). Default on.
+    static var remoteSyncTranscriptBody: Bool {
+        get {
+            if defaults.object(forKey: Keys.remoteSyncBody) == nil { return true }
+            return defaults.bool(forKey: Keys.remoteSyncBody)
+        }
+        set { defaults.set(newValue, forKey: Keys.remoteSyncBody) }
+    }
+
+    static var remoteMaxPreviewChars: Int {
+        get {
+            let v = defaults.integer(forKey: Keys.remoteMaxPreview)
+            return v > 0 ? min(v, 8000) : 2000
+        }
+        set { defaults.set(min(max(newValue, 200), 8000), forKey: Keys.remoteMaxPreview) }
+    }
+
+    /// Run `caffeinate` while Bridge is online.
+    static var remotePreventSleep: Bool {
+        get {
+            if defaults.object(forKey: Keys.remotePreventSleep) == nil { return true }
+            return defaults.bool(forKey: Keys.remotePreventSleep)
+        }
+        set { defaults.set(newValue, forKey: Keys.remotePreventSleep) }
+    }
+
     private enum Keys {
         static let showClosed = "meocursor.showClosedProjectSessions"
         static let projectsRatio = "meocursor.projectsColumnRatio"
@@ -202,5 +249,10 @@ enum Preferences {
         static let displayMode = "meocursor.displayMode"
         static let toolbarTransparent = "meocursor.toolbarTransparent"
         static let toolbarFrame = "meocursor.toolbarFrame"
+        static let remoteEnabled = "meocursor.remoteEnabled"
+        static let relayBaseURL = "meocursor.relayBaseURL"
+        static let remoteSyncBody = "meocursor.remoteSyncTranscriptBody"
+        static let remoteMaxPreview = "meocursor.remoteMaxPreviewChars"
+        static let remotePreventSleep = "meocursor.remotePreventSleep"
     }
 }

@@ -366,7 +366,7 @@ final class ActivityFeedView: NSView {
 final class ActivityRowView: NSView {
     var onClick: (() -> Void)?
 
-    private let dot = PulseDotView()
+    private let statusMark = BusyStatusView()
     private let projectLabel = NSTextField(labelWithString: "")
     private let timeLabel = NSTextField(labelWithString: "")
     private let statusLabel = NSTextField(labelWithString: "")
@@ -394,7 +394,7 @@ final class ActivityRowView: NSView {
         answerLabel.textColor = Theme.secondaryText
         answerLabel.lineBreakMode = .byTruncatingTail
 
-        for v in [dot, projectLabel, closedTag, timeLabel, statusLabel, promptLabel, answerLabel, hairline] as [NSView] {
+        for v in [statusMark, projectLabel, closedTag, timeLabel, statusLabel, promptLabel, answerLabel, hairline] as [NSView] {
             addSubview(v)
         }
     }
@@ -406,7 +406,7 @@ final class ActivityRowView: NSView {
         super.layout()
         let w = bounds.width
         let topY = bounds.height - 22
-        dot.frame = NSRect(x: 12, y: topY + 6, width: 8, height: 8)
+        statusMark.frame = NSRect(x: 10, y: topY + 4, width: 12, height: 12)
         projectLabel.frame = NSRect(x: 28, y: topY, width: 110, height: 20)
         closedTag.frame = NSRect(x: 140, y: topY, width: 48, height: 20)
         let closedWidth: CGFloat = closedTag.isHidden ? 0 : 52
@@ -464,11 +464,7 @@ final class ActivityRowView: NSView {
         ].joined(separator: "\n")
 
         let streaming = session.turnStatus == .streaming
-        dot.setActive(streaming, color: Theme.turnColor(session.turnStatus))
-        if !streaming {
-            dot.layer?.backgroundColor = Theme.turnColor(session.turnStatus).cgColor
-            dot.layer?.opacity = 1
-        }
+        statusMark.setActive(streaming, color: Theme.turnColor(session.turnStatus))
 
         closedTag.isHidden = session.projectCurrentlyOpen
         let alpha: CGFloat = session.projectCurrentlyOpen ? 1.0 : 0.55

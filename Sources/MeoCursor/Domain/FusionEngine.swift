@@ -20,32 +20,32 @@ enum FusionEngine {
             // Prefer the newest session for Busy — older abandoned chats without
             // `turn_ended` must not keep the card Busy after a newer chat finished.
             let newest = labelSessions.max(by: { $0.modifiedAt < $1.modifiedAt })
-            let newestIsLive = newest.map {
-                now.timeIntervalSince($0.modifiedAt) <= MCConfig.activeTurnWindow
-            } ?? false
-            let newestStreaming = newestIsLive && (newest?.turnStatus == .streaming)
-            // Side-channel / growth labels (agent-tools, terminals, incomplete trailer…).
+            let newestAge = newest.map { now.timeIntervalSince($0.modifiedAt) } ?? .infinity
+            let newestStreaming =
+                newestAge <= MCConfig.activeTurnWindow
+                && (newest?.turnStatus == .streaming)
+            // Growth / side labels are already gated in TranscriptIndexer so that
+            // soft-ended assistant tails + idle background terminals do not stick Busy.
             let sideOrGrowthBusy = transcripts.growingLabels.contains(label)
 
             let newestEndedRecently: Bool = {
                 guard let newest, newest.turnStatus == .ended else { return false }
-                return now.timeIntervalSince(newest.modifiedAt) < MCConfig.staleWindow
+                return newestAge < MCConfig.staleWindow
             }()
             // Prefer the newest session's mtime for STALE so an older chat's touch
             // doesn't keep a finished project in「刚停」while another project is active.
-            let recentWrite: Bool = {
-                guard let newest else { return false }
-                return now.timeIntervalSince(newest.modifiedAt) < MCConfig.staleWindow
-            }()
+            let recentWrite = newestAge < MCConfig.staleWindow
 
             // NOTE (2026-10 Cursor): extension-host role=agent-exec stays alive for every
             // open workspace, even when idle. Do NOT treat hasAgentExec alone as Busy.
-            // Busy = newest session streaming and/or side-channel growth for this label.
+            // Busy = newest session streaming, optionally reinforced by growth labels.
             let activity: ProjectActivity
             if newestStreaming || sideOrGrowthBusy {
                 let reason: BusyReason = hasAgentExec ? .both : .transcriptGrowing
                 activity = .busy(reason: reason)
-            } else if newestEndedRecently || recentWrite {
+            } else if newestEndedRecently || (recentWrite && newest?.turnStatus == .ended) {
+                activity = .stale
+            } else if recentWrite && newest?.turnStatus == .idleUnknown {
                 activity = .stale
             } else {
                 activity = .idle

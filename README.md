@@ -15,7 +15,8 @@
 | [`docs/signals.md`](docs/signals.md) | Cursor 信号实测备忘 |
 | [`docs/evolution-plan.md`](docs/evolution-plan.md) | AI 自进化区方案（P0/P1） |
 | [`docs/toolbar-mode-plan.md`](docs/toolbar-mode-plan.md) | 工具条模式升级方案 |
-| [`docs/android-relay-plan.md`](docs/android-relay-plan.md) | Android 手机端 + 中转服务完整方案 |
+| [`docs/android-relay-plan.md`](docs/android-relay-plan.md) | Android 手机端 + 中转服务方案（开发中） |
+| 相邻仓 [`meocursor_app`](../meocursor_app) | Relay（Node）+ Android 客户端 |
 | [`.cursor/skills/ai-self-evolve/`](.cursor/skills/ai-self-evolve/) | 自进化 Skill（可迭代） |
 
 ## 构建 / 安装 / 运行

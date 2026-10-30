@@ -44,13 +44,19 @@ final class PortalViewModel {
         endScanActivity()
     }
 
-    /// Manual / wake refresh: clear growth baselines and rescan immediately.
+    /// Manual / wake refresh: clear growth baselines and rescan immediately on the
+    /// scan queue (does not wait for the 1s timer). Always publishes a fresh fuse.
     func forceScan() {
         workQueue.async { [weak self] in
             guard let self else { return }
             self.resetSamplesOnNextScan = true
-            self.pendingRescan = true
-            self.scanNow()
+            // Coalesce with an in-flight scan, then run one more forced pass.
+            if self.isScanning {
+                self.pendingRescan = true
+                return
+            }
+            self.pendingRescan = false
+            self.performScan(forcePublish: true)
         }
     }
 
@@ -136,6 +142,13 @@ final class PortalViewModel {
         case .failed(let message):
             lastFocusError = message
         }
+    }
+
+    /// Set prompt target for remote Bridge without toggling feed filter / focusing.
+    func selectProjectForRemotePrompt(_ projectID: String) {
+        let trimmed = projectID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        promptTargetProjectID = trimmed
     }
 
     /// Send a prompt into the selected project's Cursor AI input (paste + Return).
@@ -286,63 +299,75 @@ final class PortalViewModel {
                 self.pendingRescan = true
                 return
             }
-            self.isScanning = true
-            self.pendingRescan = false
-            defer {
-                self.isScanning = false
-                if self.pendingRescan {
-                    self.scanNow()
-                }
-            }
-
-            if self.resetSamplesOnNextScan {
-                self.indexer.resetSamples()
-                self.resetSamplesOnNextScan = false
-            }
-
-            let started = Date()
-            let filter = self.filteredProjectID
-            let showClosed = Preferences.showClosedProjectSessions
-            let now = self.clock.now()
-
-            let process = ProcessScanner.snapshot()
-            let openLabels = Set(process.rolesByLabel.keys)
-            let transcripts = self.indexer.snapshot(openLabels: openLabels, now: now)
-            var fused = FusionEngine.fuse(
-                process: process,
-                transcripts: transcripts,
-                now: now,
-                filteredProjectID: filter,
-                showClosedSessions: showClosed
-            )
-            fused.promptTargetProjectID = self.promptTargetProjectID
-
-            let elapsed = Date().timeIntervalSince(started)
-            let busyLabels = fused.projects
-                .filter(\.activity.isBusy)
-                .map(\.label)
-                .sorted()
-                .joined(separator: ",")
-            let line = String(
-                format: "scan %.0fms projects=%d feed=%d cursor=%d busy=%d labels=%@",
-                elapsed * 1000,
-                fused.projects.count,
-                fused.feed.count,
-                process.cursorProcessDetected ? 1 : 0,
-                fused.kpi.busyCount,
-                openLabels.sorted().joined(separator: ",") as NSString
-            )
-            NSLog("[MeoCursor] %@", line)
-            // Always write a breadcrumb so we can diagnose without Console.app.
-            let crumb = URL(fileURLWithPath: "/tmp/meocursor-last-scan.txt")
-            let body = line
-                + "\nbusyLabels=\(busyLabels.isEmpty ? "-" : busyLabels)"
-                + "\nprojects=\(fused.projects.map { "\($0.label):\($0.activity.shortLabel)" }.joined(separator: ","))"
-                + "\n"
-            try? body.write(to: crumb, atomically: true, encoding: .utf8)
-
-            self.publish(fused)
+            self.performScan(forcePublish: false)
         }
+    }
+
+    /// Must run on `workQueue`.
+    private func performScan(forcePublish: Bool) {
+        if isScanning {
+            pendingRescan = true
+            return
+        }
+        isScanning = true
+        pendingRescan = false
+        defer {
+            isScanning = false
+            if pendingRescan {
+                // Follow-up pass (e.g. manual refresh while a scan was in flight).
+                performScan(forcePublish: true)
+            }
+        }
+
+        if resetSamplesOnNextScan {
+            indexer.resetSamples()
+            resetSamplesOnNextScan = false
+            NSLog("[MeoCursor] growth baselines reset (manual/wake refresh)")
+        }
+
+        let started = Date()
+        let filter = filteredProjectID
+        let showClosed = Preferences.showClosedProjectSessions
+        let now = clock.now()
+
+        let process = ProcessScanner.snapshot()
+        let openLabels = Set(process.rolesByLabel.keys)
+        let transcripts = indexer.snapshot(openLabels: openLabels, now: now)
+        var fused = FusionEngine.fuse(
+            process: process,
+            transcripts: transcripts,
+            now: now,
+            filteredProjectID: filter,
+            showClosedSessions: showClosed
+        )
+        fused.promptTargetProjectID = promptTargetProjectID
+
+        let elapsed = Date().timeIntervalSince(started)
+        let busyLabels = fused.projects
+            .filter(\.activity.isBusy)
+            .map(\.label)
+            .sorted()
+            .joined(separator: ",")
+        let line = String(
+            format: "scan %.0fms projects=%d feed=%d cursor=%d busy=%d labels=%@%@",
+            elapsed * 1000,
+            fused.projects.count,
+            fused.feed.count,
+            process.cursorProcessDetected ? 1 : 0,
+            fused.kpi.busyCount,
+            openLabels.sorted().joined(separator: ",") as NSString,
+            forcePublish ? " [forced]" : ""
+        )
+        NSLog("[MeoCursor] %@", line)
+        let crumb = URL(fileURLWithPath: "/tmp/meocursor-last-scan.txt")
+        let body = line
+            + "\nbusyLabels=\(busyLabels.isEmpty ? "-" : busyLabels)"
+            + "\nprojects=\(fused.projects.map { "\($0.label):\($0.activity.shortLabel)" }.joined(separator: ","))"
+            + "\ngrowth=\(transcripts.growingLabels.sorted().joined(separator: ","))"
+            + "\n"
+        try? body.write(to: crumb, atomically: true, encoding: .utf8)
+
+        publish(fused)
     }
 
     private func publish(_ next: PortalSnapshot) {

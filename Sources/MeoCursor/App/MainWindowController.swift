@@ -6,6 +6,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// Lazily created so AppKit is fully up before the panel exists.
     private var toolbarPanel: ToolbarPanel?
     private var toolbarView: ToolbarModeView? { toolbarPanel?.toolbarView }
+    private var bridgeAgent: BridgeAgent?
+    private var remotePanel: RemoteAccessPanelController?
+    private var remotePrefsObserver: NSObjectProtocol?
 
     private(set) var displayMode: DisplayMode = .portal
     private var portalFrameBeforeToolbar: NSRect?
@@ -109,6 +112,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         window.saveFrame(usingName: "MeoCursor.MainPortal")
         applyPinnedOnTop(Preferences.windowPinnedOnTop, persist: false)
         root.header.setPinned(Preferences.windowPinnedOnTop, notify: false)
+
+        remotePrefsObserver = NotificationCenter.default.addObserver(
+            forName: .meoRemotePrefsChanged,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let restart = (note.userInfo?["restart"] as? Bool) ?? false
+            self?.syncBridgeWithPreferences(forceRestart: restart)
+        }
     }
 
     /// Call once from AppDelegate after the run loop is ready.
@@ -231,11 +243,46 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     func startMonitoring() {
         viewModel.start()
         applySnapshot(viewModel.snapshot)
+        syncBridgeWithPreferences()
     }
 
     func stopMonitoring() {
         persistToolbarFrameIfNeeded()
+        bridgeAgent?.stop()
+        bridgeAgent = nil
         viewModel.stop()
+        if let remotePrefsObserver {
+            NotificationCenter.default.removeObserver(remotePrefsObserver)
+            self.remotePrefsObserver = nil
+        }
+    }
+
+    func menuRemoteAccess(_ sender: Any?) {
+        if remotePanel == nil {
+            remotePanel = RemoteAccessPanelController(bridge: bridgeAgent)
+        }
+        remotePanel?.attachBridge(bridgeAgent)
+        remotePanel?.showWindow(nil)
+        remotePanel?.window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func syncBridgeWithPreferences(forceRestart: Bool = false) {
+        if Preferences.remoteEnabled {
+            if bridgeAgent == nil {
+                let agent = BridgeAgent(viewModel: viewModel)
+                bridgeAgent = agent
+                remotePanel?.attachBridge(agent)
+                agent.start()
+            } else if forceRestart {
+                bridgeAgent?.restart()
+            } else {
+                bridgeAgent?.start()
+            }
+        } else {
+            bridgeAgent?.stop()
+        }
+        remotePanel?.attachBridge(bridgeAgent)
     }
 
     private func applyPinnedOnTop(_ pinned: Bool, persist: Bool) {
@@ -255,14 +302,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func menuRefresh(_ sender: Any?) {
-        NSLog("[MeoCursor] manual refresh")
-        viewModel.forceScan()
-        var snap = viewModel.snapshot
-        snap.errorMessage = nil
+        NSLog("[MeoCursor] manual refresh — forceScan")
         if displayMode == .portal {
             portalView.footer.setScanningHint("正在重新检测…")
             portalView.header.flashRefresh()
         }
+        // Clear sticky error chrome immediately, then force a full re-detect
+        // (growth baselines reset + immediate scan, not waiting for the 1s timer).
+        var snap = viewModel.snapshot
+        snap.errorMessage = nil
+        applySnapshot(snap)
+        viewModel.forceScan()
     }
 
     @objc func menuToggleToolbarMode(_ sender: Any?) {
@@ -356,6 +406,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     func exitToolbarMode() {
         persistToolbarFrameIfNeeded()
+        ToolbarSessionHoverPanel.shared.hideImmediately()
 
         displayMode = .portal
         Preferences.displayMode = .portal
@@ -490,6 +541,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if displayMode == .toolbar {
             toolbarView?.apply(snapshot)
         }
+        bridgeAgent?.publishSnapshot(snapshot)
     }
 
     // MARK: - NSWindowDelegate

@@ -25,7 +25,7 @@ final class ProjectListItemView: ProjectClickableView {
     private let nameLabel = NSTextField(labelWithString: "")
     private let statusLabel = NSTextField(labelWithString: "")
     private let metaLabel = NSTextField(labelWithString: "")
-    private let dot = PulseDotView()
+    private let statusMark = BusyStatusView()
     private let stack = NSStackView()
     private var compact = false
 
@@ -45,7 +45,7 @@ final class ProjectListItemView: ProjectClickableView {
         metaLabel.textColor = Theme.secondaryText
         metaLabel.lineBreakMode = .byTruncatingTail
 
-        let top = NSStackView(views: [nameLabel, NSView(), dot, statusLabel])
+        let top = NSStackView(views: [nameLabel, NSView(), statusMark, statusLabel])
         top.orientation = .horizontal
         top.alignment = .centerY
         top.spacing = 8
@@ -61,8 +61,8 @@ final class ProjectListItemView: ProjectClickableView {
             stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
             stack.centerYAnchor.constraint(equalTo: centerYAnchor),
-            dot.widthAnchor.constraint(equalToConstant: 9),
-            dot.heightAnchor.constraint(equalToConstant: 9),
+            statusMark.widthAnchor.constraint(equalToConstant: 12),
+            statusMark.heightAnchor.constraint(equalToConstant: 12),
         ])
     }
 
@@ -80,12 +80,7 @@ final class ProjectListItemView: ProjectClickableView {
         metaLabel.stringValue = metaLine(project)
         toolTip = "点击切换到 Cursor 窗口「\(project.label)」"
 
-        let busy = project.activity.isBusy
-        dot.setActive(busy, color: Theme.activityColor(project.activity))
-        if !busy {
-            dot.layer?.backgroundColor = Theme.activityColor(project.activity).cgColor
-            dot.layer?.opacity = 1
-        }
+        statusMark.apply(activity: project.activity)
 
         layer?.cornerRadius = strip ? 4 : 6
         layer?.borderColor = selected ? Theme.busy.withAlphaComponent(0.7).cgColor : Theme.divider.cgColor
@@ -108,7 +103,7 @@ final class ProjectCardItemView: ProjectClickableView {
     private let nameLabel = NSTextField(labelWithString: "")
     private let statusLabel = NSTextField(labelWithString: "")
     private let metaLabel = NSTextField(labelWithString: "")
-    private let dot = PulseDotView()
+    private let statusMark = BusyStatusView()
     private let glyphBox = NSView()
 
     override init(frame frameRect: NSRect) {
@@ -138,7 +133,7 @@ final class ProjectCardItemView: ProjectClickableView {
         metaLabel.textColor = Theme.secondaryText
         metaLabel.lineBreakMode = .byTruncatingTail
 
-        let titleRow = NSStackView(views: [nameLabel, NSView(), dot, statusLabel])
+        let titleRow = NSStackView(views: [nameLabel, NSView(), statusMark, statusLabel])
         titleRow.orientation = .horizontal
         titleRow.alignment = .centerY
         titleRow.spacing = 6
@@ -166,8 +161,8 @@ final class ProjectCardItemView: ProjectClickableView {
             glyph.centerYAnchor.constraint(equalTo: glyphBox.centerYAnchor),
             glyph.leadingAnchor.constraint(greaterThanOrEqualTo: glyphBox.leadingAnchor, constant: 2),
             glyph.trailingAnchor.constraint(lessThanOrEqualTo: glyphBox.trailingAnchor, constant: -2),
-            dot.widthAnchor.constraint(equalToConstant: 9),
-            dot.heightAnchor.constraint(equalToConstant: 9),
+            statusMark.widthAnchor.constraint(equalToConstant: 12),
+            statusMark.heightAnchor.constraint(equalToConstant: 12),
         ])
     }
 
@@ -185,13 +180,7 @@ final class ProjectCardItemView: ProjectClickableView {
         let color = Theme.activityColor(project.activity)
         glyphBox.layer?.backgroundColor = color.withAlphaComponent(0.12).cgColor
         glyph.textColor = color
-
-        let busy = project.activity.isBusy
-        dot.setActive(busy, color: color)
-        if !busy {
-            dot.layer?.backgroundColor = color.cgColor
-            dot.layer?.opacity = 1
-        }
+        statusMark.apply(activity: project.activity)
 
         layer?.borderColor = selected ? Theme.busy.withAlphaComponent(0.7).cgColor : Theme.divider.cgColor
         layer?.borderWidth = selected ? 1.5 : 1
@@ -204,7 +193,7 @@ final class ProjectIconItemView: ProjectClickableView {
     private let tile = NSView()
     private let glyph = NSTextField(labelWithString: "")
     private let nameLabel = NSTextField(labelWithString: "")
-    private let dot = PulseDotView()
+    private let statusMark = BusyStatusView()
     private var tileBottomToName: NSLayoutConstraint!
     private var tileBottomToSelf: NSLayoutConstraint!
 
@@ -226,8 +215,8 @@ final class ProjectIconItemView: ProjectClickableView {
         glyph.translatesAutoresizingMaskIntoConstraints = false
         tile.addSubview(glyph)
 
-        dot.translatesAutoresizingMaskIntoConstraints = false
-        tile.addSubview(dot)
+        statusMark.translatesAutoresizingMaskIntoConstraints = false
+        tile.addSubview(statusMark)
 
         nameLabel.font = Theme.monoFont(size: 11)
         nameLabel.textColor = Theme.secondaryText
@@ -253,10 +242,10 @@ final class ProjectIconItemView: ProjectClickableView {
             glyph.leadingAnchor.constraint(greaterThanOrEqualTo: tile.leadingAnchor, constant: 4),
             glyph.trailingAnchor.constraint(lessThanOrEqualTo: tile.trailingAnchor, constant: -4),
 
-            dot.topAnchor.constraint(equalTo: tile.topAnchor, constant: 8),
-            dot.trailingAnchor.constraint(equalTo: tile.trailingAnchor, constant: -8),
-            dot.widthAnchor.constraint(equalToConstant: 9),
-            dot.heightAnchor.constraint(equalToConstant: 9),
+            statusMark.topAnchor.constraint(equalTo: tile.topAnchor, constant: 6),
+            statusMark.trailingAnchor.constraint(equalTo: tile.trailingAnchor, constant: -6),
+            statusMark.widthAnchor.constraint(equalToConstant: 12),
+            statusMark.heightAnchor.constraint(equalToConstant: 12),
 
             nameLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
             nameLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -281,12 +270,7 @@ final class ProjectIconItemView: ProjectClickableView {
         tile.layer?.backgroundColor = Theme.panel.cgColor
         tile.layer?.cornerRadius = hideName ? 8 : 12
 
-        let busy = project.activity.isBusy
-        dot.setActive(busy, color: color)
-        if !busy {
-            dot.layer?.backgroundColor = color.cgColor
-            dot.layer?.opacity = 1
-        }
+        statusMark.apply(activity: project.activity)
 
         tile.layer?.borderColor = selected ? Theme.busy.withAlphaComponent(0.75).cgColor : Theme.divider.cgColor
         tile.layer?.borderWidth = selected ? 2 : 1

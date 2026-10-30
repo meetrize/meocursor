@@ -121,6 +121,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mainWindowController?.menuToggleToolbarMode(sender)
     }
 
+    @objc func menuRemoteAccess(_ sender: Any?) {
+        mainWindowController?.menuRemoteAccess(sender)
+    }
+
     @objc func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(menuToggleToolbarMode(_:)) {
             mainWindowController?.validateToolbarMenuItem(menuItem)
@@ -199,6 +203,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             action: #selector(NSWindow.toggleFullScreen(_:)),
             keyEquivalent: "f"
         )
+
+        let remoteMenuItem = NSMenuItem()
+        mainMenu.addItem(remoteMenuItem)
+        let remoteMenu = NSMenu(title: "远程")
+        remoteMenuItem.submenu = remoteMenu
+        let remoteAccessItem = NSMenuItem(
+            title: "远程访问…",
+            action: #selector(menuRemoteAccess(_:)),
+            keyEquivalent: "r"
+        )
+        remoteAccessItem.keyEquivalentModifierMask = [.command, .shift]
+        remoteAccessItem.target = self
+        remoteMenu.addItem(remoteAccessItem)
 
         let windowMenuItem = NSMenuItem()
         mainMenu.addItem(windowMenuItem)

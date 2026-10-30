@@ -9,15 +9,23 @@ enum MCConfig {
     static let catchUpSampleGap: TimeInterval = 2.5
     /// After turn_ended, keep STALE this long.
     static let staleWindow: TimeInterval = 8.0
-    /// Quiet open turn (last jsonl ≠ turn_ended, no growth / tools / incomplete trailer)
-    /// stays Busy this long. Longer tool runs are covered by `sideActivityWindow` + growth.
-    static let openTurnSoftWindow: TimeInterval = 180
-    /// `agent-tools` / `terminals` writes within this window keep the project Busy
-    /// (earlier than transcript flush; sustains Busy during long shell/tools).
+    /// Quiet open turn after a **user** message (waiting for first assistant tokens)
+    /// stays Busy this long.
+    static let openTurnSoftWindow: TimeInterval = 90
+    /// Complete `assistant` JSONL lines (no incomplete trailer) only count as soft-ended
+    /// after the file has been quiet this long. Streaming replies write many complete
+    /// assistant rows; without this grace, a just-opened MeoCursor sees Idle mid-chat.
+    static let assistantSoftEndGrace: TimeInterval = 12
+    /// `agent-tools` writes within this window can sustain Busy during tool runs.
+    /// Terminals are handled separately via running-command detection (not mere mtime).
     static let sideActivityWindow: TimeInterval = 45
-    /// Terminal header has `pid` but no `last_exit_code` (command still running) and
-    /// file mtime within this window → Busy even if other side dirs are quiet.
-    static let terminalRunningWindow: TimeInterval = 90
+    /// Terminal still looks running (see `terminalLooksRunning`) and file mtime is within
+    /// this window → Busy. Long-idle background servers stop counting once mtime goes cold.
+    static let terminalRunningWindow: TimeInterval = 20
+    /// Even with `status: running`, ignore terminals whose `started_at` is older than this
+    /// unless the file is still being written (`terminalRunningWindow`). Prevents forever-Busy
+    /// from background `npm start` / watchers after the chat ended.
+    static let terminalFreshStartWindow: TimeInterval = 120
     /// AgentStores wal **size growth** window (mtime alone is useless: `sync.lock` heartbeats forever).
     static let agentStoreActivityWindow: TimeInterval = 12
     /// Minimum wal byte growth between scans to count as AgentStore activity.
