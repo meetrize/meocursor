@@ -420,6 +420,13 @@ final class ActivityRowView: NSView {
         hairline.frame = NSRect(x: 12, y: 0, width: max(0, w - 24), height: 1)
     }
 
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard !isHidden, alphaValue > 0.01, frame.contains(point) else { return nil }
+        return self
+    }
+
     override func mouseDown(with event: NSEvent) {
         onClick?()
     }

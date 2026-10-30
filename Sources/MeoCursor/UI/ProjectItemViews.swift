@@ -1,10 +1,27 @@
 import AppKit
 
-// MARK: - List / board row (full-width bar)
+// MARK: - Clickable cell base
 
-final class ProjectListItemView: NSView {
+/// Project wall cells: capture all hits (labels/spacers don't steal clicks) and never
+/// start a window drag via `isMovableByWindowBackground`.
+class ProjectClickableView: NSView {
     var onClick: (() -> Void)?
 
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard !isHidden, alphaValue > 0.01, frame.contains(point) else { return nil }
+        return self
+    }
+
+    override func mouseDown(with event: NSEvent) { onClick?() }
+
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+}
+
+// MARK: - List / board row (full-width bar)
+
+final class ProjectListItemView: ProjectClickableView {
     private let nameLabel = NSTextField(labelWithString: "")
     private let statusLabel = NSTextField(labelWithString: "")
     private let metaLabel = NSTextField(labelWithString: "")
@@ -82,16 +99,11 @@ final class ProjectListItemView: NSView {
             c.constant = strip ? -4 : -12
         }
     }
-
-    override func mouseDown(with event: NSEvent) { onClick?() }
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
 }
 
 // MARK: - Card cell
 
-final class ProjectCardItemView: NSView {
-    var onClick: (() -> Void)?
-
+final class ProjectCardItemView: ProjectClickableView {
     private let glyph = NSTextField(labelWithString: "")
     private let nameLabel = NSTextField(labelWithString: "")
     private let statusLabel = NSTextField(labelWithString: "")
@@ -184,16 +196,11 @@ final class ProjectCardItemView: NSView {
         layer?.borderColor = selected ? Theme.busy.withAlphaComponent(0.7).cgColor : Theme.divider.cgColor
         layer?.borderWidth = selected ? 1.5 : 1
     }
-
-    override func mouseDown(with event: NSEvent) { onClick?() }
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
 }
 
 // MARK: - Icon tile
 
-final class ProjectIconItemView: NSView {
-    var onClick: (() -> Void)?
-
+final class ProjectIconItemView: ProjectClickableView {
     private let tile = NSView()
     private let glyph = NSTextField(labelWithString: "")
     private let nameLabel = NSTextField(labelWithString: "")
@@ -284,16 +291,11 @@ final class ProjectIconItemView: NSView {
         tile.layer?.borderColor = selected ? Theme.busy.withAlphaComponent(0.75).cgColor : Theme.divider.cgColor
         tile.layer?.borderWidth = selected ? 2 : 1
     }
-
-    override func mouseDown(with event: NSEvent) { onClick?() }
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
 }
 
 // MARK: - Historical (closed) row
 
-final class HistoricalProjectItemView: NSView {
-    var onClick: (() -> Void)?
-
+final class HistoricalProjectItemView: ProjectClickableView {
     private let nameLabel = NSTextField(labelWithString: "")
     private let statusLabel = NSTextField(labelWithString: "已关闭")
     private let pathLabel = NSTextField(labelWithString: "")
@@ -346,9 +348,6 @@ final class HistoricalProjectItemView: NSView {
         pathLabel.stringValue = abbreviatePath(project.path)
         toolTip = "在 Cursor 中重新打开\n\(project.path)"
     }
-
-    override func mouseDown(with event: NSEvent) { onClick?() }
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
 
     private func abbreviatePath(_ path: String) -> String {
         let home = FileManager.default.homeDirectoryForCurrentUser.path

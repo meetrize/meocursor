@@ -46,17 +46,9 @@ final class MainWindowController: NSWindowController {
         window.contentView = root
 
         root.projects.onSelectProject = { [weak self] id in
-            // Leave the card mouse-up on the next runloop turn so MeoCursor does not
-            // reclaim activation after we hand off to Cursor.
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.viewModel.selectProject(id)
-                if let err = self.viewModel.lastFocusError {
-                    var snap = self.viewModel.snapshot
-                    snap.errorMessage = err
-                    self.portalView.apply(snap)
-                }
-            }
+            // Selection UI updates synchronously inside selectProject; Cursor focus is
+            // deferred there so MeoCursor does not reclaim activation after the hand-off.
+            self?.viewModel.selectProject(id)
         }
         root.projects.onOpenHistoricalProject = { [weak self] project in
             DispatchQueue.main.async { [weak self] in
@@ -85,8 +77,13 @@ final class MainWindowController: NSWindowController {
         }
 
         viewModel.onChange = { [weak self] snapshot in
-            DispatchQueue.main.async {
+            // Avoid an extra main.async hop when already on main (optimistic select).
+            if Thread.isMainThread {
                 self?.portalView.apply(snapshot)
+            } else {
+                DispatchQueue.main.async {
+                    self?.portalView.apply(snapshot)
+                }
             }
         }
 

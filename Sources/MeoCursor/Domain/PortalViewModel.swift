@@ -67,18 +67,54 @@ final class PortalViewModel {
     /// Focus the matching Cursor IDE window, then filter the activity feed to that project.
     func selectProject(_ projectID: String) {
         promptTargetProjectID = projectID
-        let result = CursorWindowFocuser.focusWorkspace(label: projectID)
-        applyFocusResult(result, projectID: projectID)
         // First click: filter + focus. Same project again: clear filter (still re-focus IDE).
         if filteredProjectID == projectID {
             filteredProjectID = nil
         } else {
             filteredProjectID = projectID
         }
-        // Defer portal redraw so AppKit UI churn doesn't fight Cursor for key window
-        // while the AI composer is being focused.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { [weak self] in
+        // Paint selection / filter chrome immediately — do not wait for AX focus or a rescan.
+        publishOptimisticSelection()
+
+        // Raise Cursor on the next turn so MeoCursor does not reclaim key window mid-click,
+        // and so AX work never blocks the selection highlight.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let result = CursorWindowFocuser.focusWorkspace(label: projectID)
+            self.applyFocusResult(result, projectID: projectID)
+            if let err = self.lastFocusError, !err.isEmpty {
+                var snap = self.snapshot
+                snap.errorMessage = err
+                self.publishOnMain(snap)
+            }
+        }
+
+        // Refresh feed/KPI soon; clearing the filter needs a full feed sooner.
+        let delay: TimeInterval = filteredProjectID == nil ? 0.05 : 0.18
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             self?.scanNow()
+        }
+    }
+
+    /// Snapshot mutation for instant wall highlight + feed filter label (no disk scan).
+    private func publishOptimisticSelection() {
+        var next = snapshot
+        next.filteredProjectID = filteredProjectID
+        next.promptTargetProjectID = promptTargetProjectID
+        next.errorMessage = nil
+        if let filter = filteredProjectID, !filter.isEmpty {
+            next.feed = next.feed.filter { $0.projectLabel == filter }
+            next.kpi.sessionCount = next.feed.count
+        }
+        publishOnMain(next)
+    }
+
+    private func publishOnMain(_ next: PortalSnapshot) {
+        if Thread.isMainThread {
+            snapshot = next
+            onChange?(next)
+        } else {
+            publish(next)
         }
     }
 

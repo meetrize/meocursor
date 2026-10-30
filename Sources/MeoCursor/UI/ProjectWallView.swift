@@ -435,14 +435,26 @@ final class ProjectWallView: NSView {
 
     private func bind(_ view: NSView, project: CursorProject) {
         let id = project.id
+        let click: () -> Void = { [weak self] in
+            self?.applyOptimisticSelection(id)
+            self?.onSelectProject?(id)
+        }
         if let list = view as? ProjectListItemView {
-            list.onClick = { [weak self] in self?.onSelectProject?(id) }
+            list.onClick = click
         } else if let card = view as? ProjectCardItemView {
-            card.onClick = { [weak self] in self?.onSelectProject?(id) }
+            card.onClick = click
         } else if let icon = view as? ProjectIconItemView {
-            icon.onClick = { [weak self] in self?.onSelectProject?(id) }
+            icon.onClick = click
         }
         applyContent(view, project: project)
+    }
+
+    /// Border highlight on the mouse-down path — before ViewModel / AX / scan.
+    private func applyOptimisticSelection(_ id: String) {
+        let next = (selectedID == id) ? nil : id
+        guard next != selectedID else { return }
+        selectedID = next
+        refreshItemContent()
     }
 
     private func applyContent(_ view: NSView, project: CursorProject) {
