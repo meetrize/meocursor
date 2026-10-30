@@ -62,42 +62,45 @@ final class TranscriptIndexer {
                 let sizeGrew = prev.map { entry.size > $0.size } ?? false
                 let mtimeGrew = prev.map { entry.mtime > $0.mtime } ?? false
                 let sampleGap = prev.map { now.timeIntervalSince($0.sampledAt) } ?? .infinity
+                let delta = sizeGrew || mtimeGrew
+                let endedAnchor = prev?.sizeAtTurnEnded
 
-                // Hot path: pump is healthy (~1Hz) and mtime is fresh.
-                let hotGrowth = (sizeGrew || mtimeGrew) && age <= MCConfig.growingWindow
-                // After App Nap / lid sleep the catch-up scan may see mtime already >3s old;
-                // still treat size/mtime advance vs the stale baseline as growth.
+                // --- Busy signals (mutually gated by whether the last complete line ended) ---
+                //
+                // Open turn: last complete JSON is not turn_ended.
+                let openTurn = !tail.sawTurnEnded && age <= MCConfig.activeTurnWindow
+
+                // Hot / catch-up growth only apply while the turn is still open.
+                // Once turn_ended is the last complete line, size growth from writing that
+                // ended line must NOT keep the project Busy (that was the post-fix sticky bug).
+                let hotGrowth =
+                    !tail.sawTurnEnded
+                    && delta
+                    && age <= MCConfig.growingWindow
                 let catchUpGrowth =
-                    (sizeGrew || mtimeGrew)
+                    !tail.sawTurnEnded
+                    && delta
                     && sampleGap >= MCConfig.catchUpSampleGap
                     && age <= MCConfig.activeTurnWindow
 
-                // Last complete line is still turn_ended, but bytes grew past the ended marker
-                // → next JSON line is buffering / new turn started.
-                let endedAnchor = prev?.sizeAtTurnEnded
-                let grewPastEnded: Bool = {
-                    guard let endedAnchor else { return false }
-                    return entry.size > endedAnchor
-                }()
-                let postEndedGrowth = grewPastEnded && age <= MCConfig.activeTurnWindow
+                // After turn_ended, bytes may still append before the next JSON line is complete.
+                // Only treat as Busy while size is still advancing this sample, briefly.
+                // Always rebase the ended anchor when we observe turn_ended so we never stick forever.
+                let postEndedGrowth =
+                    tail.sawTurnEnded
+                    && delta
+                    && (endedAnchor.map { entry.size > $0 } ?? false)
+                    && age <= MCConfig.growingWindow
 
-                // Live turn: last *top-level* line is not turn_ended.
-                // Age is only a safety cap for abandoned files; do not require "fresh" mtime —
-                // agents often run tools for minutes without appending to jsonl.
-                let openTurn = !tail.sawTurnEnded && age <= MCConfig.activeTurnWindow
                 let justGrew = hotGrowth || catchUpGrowth || postEndedGrowth
-                let growing = justGrew || openTurn
+                let growing: Bool
+                if tail.sawTurnEnded {
+                    growing = postEndedGrowth
+                } else {
+                    growing = openTurn || hotGrowth || catchUpGrowth
+                }
 
-                let nextEndedSize: Int64? = {
-                    if !tail.sawTurnEnded {
-                        return nil
-                    }
-                    if let endedAnchor, entry.size > endedAnchor {
-                        // Still ended as last complete line, but file grew — keep old anchor.
-                        return endedAnchor
-                    }
-                    return entry.size
-                }()
+                let nextEndedSize: Int64? = tail.sawTurnEnded ? entry.size : nil
 
                 samples[pathKey] = FileSample(
                     size: entry.size,
@@ -116,7 +119,7 @@ final class TranscriptIndexer {
                             postEndedGrowth ? "pastEnded" : nil,
                         ].compactMap { $0 }.joined(separator: "+")
                         growthHints.append(
-                            "\(label):\(flags):age=\(Int(age))s:gap=\(prev == nil ? -1 : Int(sampleGap))s"
+                            "\(label):\(flags):age=\(Int(age))s:gap=\(prev == nil ? -1 : Int(sampleGap))s:ended=\(tail.sawTurnEnded ? 1 : 0)"
                         )
                     }
                 }
@@ -145,12 +148,11 @@ final class TranscriptIndexer {
             }
         }
 
-        // Expose compact growth diagnostics for the scan breadcrumb (open projects only).
-        if !growthHints.isEmpty {
-            let crumbExtra = URL(fileURLWithPath: "/tmp/meocursor-growth.txt")
-            let body = growthHints.sorted().joined(separator: "\n") + "\n"
-            try? body.write(to: crumbExtra, atomically: true, encoding: .utf8)
-        }
+        let crumbExtra = URL(fileURLWithPath: "/tmp/meocursor-growth.txt")
+        let body = growthHints.isEmpty
+            ? "-\n"
+            : growthHints.sorted().joined(separator: "\n") + "\n"
+        try? body.write(to: crumbExtra, atomically: true, encoding: .utf8)
 
         sessions.sort { $0.modifiedAt > $1.modifiedAt }
         let feed = Array(sessions.prefix(MCConfig.feedLimit)).map { s -> TranscriptSession in
@@ -182,6 +184,10 @@ final class TranscriptIndexer {
         age: TimeInterval,
         sawEnded: Bool
     ) -> TurnStatus {
+        // Ended last line wins over stale "fresh mtime" heuristics — except brief postEndedGrowth.
+        if sawEnded && !justGrew {
+            return .ended
+        }
         if openTurn || justGrew {
             return .streaming
         }

@@ -21,12 +21,12 @@ Busy 判定（落地）：
 2. 解析 **顶层** `type` / `role`（禁止对整行做 `"type":"turn_ended"` 子串匹配——正文里常有该字符串会误判 Idle）
 3. 若末行顶层 **不是** `turn_ended`，且 `mtime` 在 `activeTurnWindow`（默认 45min，仅防遗弃文件）内 → **BUSY / streaming**  
    （长工具调用可能数分钟不写 jsonl，不能用短窗口）
-4. 或 size/mtime **刚增长** → **BUSY**，增长来源任一即可：
+4. 末行 **不是** `turn_ended` 时，size/mtime 刚增长也可 → **BUSY**：
    - `hot`：相对上次采样变大，且 `mtime` 年龄 ≤ `growingWindow`（3s）
-   - `catchup`：采样间隔 ≥ `catchUpSampleGap`（2.5s，覆盖 App Nap / 隔夜后首次赶上）且相对上次采样变大
-   - `pastEnded`：上次已记下 `turn_ended` 时的 size，文件又继续变大（下一行 JSON 尚在缓冲）
-5. 末行已是 `turn_ended` 且 `mtime` 在 `staleWindow`（8s）内 → **STALE**
-6. 否则 → **IDLE**
+   - `catchup`：采样间隔 ≥ `catchUpSampleGap`（2.5s）且相对上次采样变大（隔夜赶上）
+5. 末行 **已是** `turn_ended` → **不得**再靠 hot/catchup 保持 Busy；仅当本轮采样相对 `sizeAtTurnEnded` 又变大（下一行 JSON 尚在缓冲）且年龄 ≤ `growingWindow` 时短暂 Busy，并**每次**把 ended 锚点重设为当前 size（禁止永久粘住）
+6. 末行已是 `turn_ended` 且 `mtime` 在 `staleWindow`（8s）内 → **STALE**，之后 → **IDLE**
+7. 项目卡 Busy **只**由该 label 下、且仍在 `activeTurnWindow` 内的 session 的 `turnStatus == streaming` 决定（多项目互不串扰；已 ended 的 session 不顶住忙碌）
 
 扫描泵保活（防「放一夜后首次 AI 漏检」）：
 
