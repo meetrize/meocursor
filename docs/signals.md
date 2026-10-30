@@ -1,6 +1,6 @@
 # MeoCursor — Cursor 信号备忘
 
-实测日期：2026-10-29（本机 Cursor）
+实测日期：2026-10-29（本机 Cursor）；Busy 规则修订 2026-10-30
 
 ## 进程
 
@@ -19,14 +19,21 @@ Busy 判定（落地）：
 
 1. 读 jsonl **最后一条完整 JSON**（不要用「尾部 8KB 里是否出现过 `turn_ended`」——旧回合的 ended 会误伤）
 2. 解析 **顶层** `type` / `role`（禁止对整行做 `"type":"turn_ended"` 子串匹配——正文里常有该字符串会误判 Idle）
-3. 若末行顶层 **不是** `turn_ended`，且 `mtime` 在 `activeTurnWindow`（默认 45min，仅防遗弃文件）内 → **BUSY / streaming**  
-   （长工具调用可能数分钟不写 jsonl，不能用短窗口）
-4. 末行 **不是** `turn_ended` 时，size/mtime 刚增长也可 → **BUSY**：
+3. 尾部读取须 **对齐 UTF-8 码点**（跳过 leading continuation bytes；失败则 lossy 解码）。禁止因截断落在中文字节中间导致整段 `String(encoding:)` 失败，进而把已 `turn_ended` 的文件误判成开放回合（假忙碌）
+4. 若文件末尾在最后一条完整 `{…}` 之后仍有非空白内容（下一行 JSON 尚在缓冲）→ **BUSY**（`hasIncompleteTrailer`），即使末行完整对象已是 `turn_ended`
+5. 若末行顶层 **不是** `turn_ended`，且满足其一 → **BUSY / streaming**：
+   - `mtime` 年龄 ≤ `openTurnSoftWindow`（默认 180s）
+   - 或存在 incomplete trailer
+   - 或同 slug 下 `agent-tools` / `terminals` 在 `sideActivityWindow`（25s）内有写入
+6. 末行 **不是** `turn_ended` 时，size/mtime 刚增长也可 → **BUSY**：
    - `hot`：相对上次采样变大，且 `mtime` 年龄 ≤ `growingWindow`（3s）
    - `catchup`：采样间隔 ≥ `catchUpSampleGap`（2.5s）且相对上次采样变大（隔夜赶上）
-5. 末行 **已是** `turn_ended` → **不得**再靠 hot/catchup 保持 Busy；仅当本轮采样相对 `sizeAtTurnEnded` 又变大（下一行 JSON 尚在缓冲）且年龄 ≤ `growingWindow` 时短暂 Busy，并**每次**把 ended 锚点重设为当前 size（禁止永久粘住）
-6. 末行已是 `turn_ended` 且 `mtime` 在 `staleWindow`（8s）内 → **STALE**，之后 → **IDLE**
-7. 项目卡 Busy **只**由该 label 下、且仍在 `activeTurnWindow` 内的 session 的 `turnStatus == streaming` 决定（多项目互不串扰；已 ended 的 session 不顶住忙碌）
+7. 末行 **已是** `turn_ended` → **不得**再靠 hot/catchup 保持 Busy；仅当 incomplete trailer，或本轮采样相对 `sizeAtTurnEnded` 又变大且年龄 ≤ `growingWindow` 时短暂 Busy；稳定 ended 时每次把锚点重设为当前 size
+8. 末行已是 `turn_ended` 且 `mtime` 在 `staleWindow`（8s）内 → **STALE**，之后 → **IDLE**
+9. 项目卡 Busy：
+   - **优先**该 label **最新** session 的 `turnStatus == streaming`（旧会话无 `turn_ended` 不得顶住忙碌）
+   - 或 `growingLabels` 含该 label（含 tools/terminals 侧信道、incomplete trailer）
+   - 多项目互不串扰
 
 扫描泵保活（防「放一夜后首次 AI 漏检」）：
 
@@ -41,6 +48,13 @@ Busy 判定（落地）：
 
 ```text
 ~/.cursor/projects/<slug>/agent-transcripts/<uuid>/<uuid>.jsonl
+```
+
+侧信道（更早 / 长工具保活）：
+
+```text
+~/.cursor/projects/<slug>/agent-tools/*
+~/.cursor/projects/<slug>/terminals/*
 ```
 
 - 排除：`…/subagents/…`

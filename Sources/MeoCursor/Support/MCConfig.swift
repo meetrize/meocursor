@@ -9,9 +9,13 @@ enum MCConfig {
     static let catchUpSampleGap: TimeInterval = 2.5
     /// After turn_ended, keep STALE this long.
     static let staleWindow: TimeInterval = 8.0
-    /// Open turn (last jsonl line ≠ turn_ended) stays BUSY while mtime within this.
-    /// Long shell/tools can go many minutes without appending to the transcript; 120s
-    /// falsely flipped live agents to Idle. Cap only abandons stuck files without `turn_ended`.
+    /// Quiet open turn (last jsonl ≠ turn_ended, no growth / tools / incomplete trailer)
+    /// stays Busy this long. Longer tool runs are covered by `sideActivityWindow` + growth.
+    static let openTurnSoftWindow: TimeInterval = 180
+    /// `agent-tools` / `terminals` writes within this window keep the project Busy
+    /// (earlier than transcript flush; sustains Busy during long shell/tools).
+    static let sideActivityWindow: TimeInterval = 25
+    /// Sessions older than this are ignored for project Busy fusion (abandoned chats).
     static let activeTurnWindow: TimeInterval = 45 * 60
     static let feedLimit = 30
     static let maxSessionsPerProject = 50
