@@ -8,13 +8,17 @@ final class PortalViewModel {
 
     private let indexer = TranscriptIndexer()
     private let clock: Clock
-    private let workQueue = DispatchQueue(label: "com.meetrice.meocursor.scan", qos: .utility)
+    /// userInitiated: avoid App Nap deferring the Busy pump after overnight idle.
+    private let workQueue = DispatchQueue(label: "com.meetrice.meocursor.scan", qos: .userInitiated)
     private var timer: DispatchSourceTimer?
     private var filteredProjectID: String?
     /// Survives feed-filter toggle; used by the bottom prompt composer.
     private var promptTargetProjectID: String?
     private var isScanning = false
     private var pendingRescan = false
+    private var napActivity: NSObjectProtocol?
+    private var wakeObservers: [NSObjectProtocol] = []
+    private var fsWatcher: ProjectsRootWatcher?
 
     init(clock: Clock = SystemClock()) {
         self.clock = clock
@@ -23,6 +27,9 @@ final class PortalViewModel {
 
     func start() {
         filteredProjectID = nil
+        beginScanActivity()
+        installWakeObservers()
+        startFSEvents()
         startTimer()
         scanNow()
     }
@@ -30,6 +37,9 @@ final class PortalViewModel {
     func stop() {
         timer?.cancel()
         timer = nil
+        stopFSEvents()
+        removeWakeObservers()
+        endScanActivity()
     }
 
     func forceScan() {
@@ -105,11 +115,98 @@ final class PortalViewModel {
         NSWorkspace.shared.activateFileViewerSelecting([session.fileURL])
     }
 
+    // MARK: - Keep-alive / wake
+
+    private func beginScanActivity() {
+        endScanActivity()
+        // Allow lid/system sleep; only resist App Nap so the 1s pump keeps firing while awake.
+        napActivity = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiatedAllowingIdleSystemSleep],
+            reason: "MeoCursor transcript busy detection"
+        )
+    }
+
+    private func endScanActivity() {
+        if let napActivity {
+            ProcessInfo.processInfo.endActivity(napActivity)
+            self.napActivity = nil
+        }
+    }
+
+    private func installWakeObservers() {
+        removeWakeObservers()
+        let center = NSWorkspace.shared.notificationCenter
+        let appCenter = NotificationCenter.default
+
+        let wake = center.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            NSLog("[MeoCursor] workspace didWake → forceScan")
+            self?.forceScan()
+        }
+        let screensWake = center.addObserver(
+            forName: NSWorkspace.screensDidWakeNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            NSLog("[MeoCursor] screensDidWake → forceScan")
+            self?.forceScan()
+        }
+        let becomeActive = appCenter.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.forceScan()
+        }
+        let sessionActive = center.addObserver(
+            forName: NSWorkspace.sessionDidBecomeActiveNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            NSLog("[MeoCursor] sessionDidBecomeActive → forceScan")
+            self?.forceScan()
+        }
+        wakeObservers = [wake, screensWake, becomeActive, sessionActive]
+    }
+
+    private func removeWakeObservers() {
+        let workspaceCenter = NSWorkspace.shared.notificationCenter
+        let appCenter = NotificationCenter.default
+        for obs in wakeObservers {
+            workspaceCenter.removeObserver(obs)
+            appCenter.removeObserver(obs)
+        }
+        wakeObservers.removeAll()
+    }
+
+    private func startFSEvents() {
+        stopFSEvents()
+        let watcher = ProjectsRootWatcher(queue: workQueue)
+        watcher.onChange = { [weak self] in
+            self?.forceScan()
+        }
+        fsWatcher = watcher
+        watcher.start(path: MCConfig.projectsRoot.path)
+    }
+
+    private func stopFSEvents() {
+        fsWatcher?.stop()
+        fsWatcher = nil
+    }
+
     // MARK: - Timer
 
     private func startTimer() {
+        timer?.cancel()
         let t = DispatchSource.makeTimerSource(queue: workQueue)
-        t.schedule(deadline: .now() + MCConfig.refreshInterval, repeating: MCConfig.refreshInterval)
+        t.schedule(
+            deadline: .now() + MCConfig.refreshInterval,
+            repeating: MCConfig.refreshInterval,
+            leeway: .milliseconds(100)
+        )
         t.setEventHandler { [weak self] in
             self?.scanNow()
         }

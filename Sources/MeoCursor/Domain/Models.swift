@@ -122,6 +122,10 @@ struct FileSample: Equatable {
     var size: Int64
     var mtime: Date
     var sampledAt: Date
+    /// Byte size when we last observed a stable `turn_ended` as the last complete line.
+    /// If the file grows past this while the last *complete* line is still `turn_ended`
+    /// (next JSON line still buffering), treat as Busy.
+    var sizeAtTurnEnded: Int64?
 }
 
 struct TranscriptIndexSnapshot: Equatable {

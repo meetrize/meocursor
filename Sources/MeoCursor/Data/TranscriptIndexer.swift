@@ -37,6 +37,7 @@ final class TranscriptIndexer {
         var sessions: [TranscriptSession] = []
         var growingLabels = Set<String>()
         var byLabel: [String: [TranscriptSession]] = [:]
+        var growthHints: [String] = []
 
         var bySlug: [String: [(url: URL, size: Int64, mtime: Date)]] = [:]
         for url in files {
@@ -55,22 +56,69 @@ final class TranscriptIndexer {
             for entry in limited {
                 let pathKey = entry.url.path
                 let prev = samples[pathKey]
-                samples[pathKey] = FileSample(size: entry.size, mtime: entry.mtime, sampledAt: now)
 
                 let age = now.timeIntervalSince(entry.mtime)
                 let tail = TranscriptTailReader.inspect(url: entry.url)
                 let sizeGrew = prev.map { entry.size > $0.size } ?? false
                 let mtimeGrew = prev.map { entry.mtime > $0.mtime } ?? false
-                let justGrew = (sizeGrew || mtimeGrew) && age <= MCConfig.growingWindow
+                let sampleGap = prev.map { now.timeIntervalSince($0.sampledAt) } ?? .infinity
+
+                // Hot path: pump is healthy (~1Hz) and mtime is fresh.
+                let hotGrowth = (sizeGrew || mtimeGrew) && age <= MCConfig.growingWindow
+                // After App Nap / lid sleep the catch-up scan may see mtime already >3s old;
+                // still treat size/mtime advance vs the stale baseline as growth.
+                let catchUpGrowth =
+                    (sizeGrew || mtimeGrew)
+                    && sampleGap >= MCConfig.catchUpSampleGap
+                    && age <= MCConfig.activeTurnWindow
+
+                // Last complete line is still turn_ended, but bytes grew past the ended marker
+                // → next JSON line is buffering / new turn started.
+                let endedAnchor = prev?.sizeAtTurnEnded
+                let grewPastEnded: Bool = {
+                    guard let endedAnchor else { return false }
+                    return entry.size > endedAnchor
+                }()
+                let postEndedGrowth = grewPastEnded && age <= MCConfig.activeTurnWindow
 
                 // Live turn: last *top-level* line is not turn_ended.
                 // Age is only a safety cap for abandoned files; do not require "fresh" mtime —
                 // agents often run tools for minutes without appending to jsonl.
                 let openTurn = !tail.sawTurnEnded && age <= MCConfig.activeTurnWindow
+                let justGrew = hotGrowth || catchUpGrowth || postEndedGrowth
                 let growing = justGrew || openTurn
+
+                let nextEndedSize: Int64? = {
+                    if !tail.sawTurnEnded {
+                        return nil
+                    }
+                    if let endedAnchor, entry.size > endedAnchor {
+                        // Still ended as last complete line, but file grew — keep old anchor.
+                        return endedAnchor
+                    }
+                    return entry.size
+                }()
+
+                samples[pathKey] = FileSample(
+                    size: entry.size,
+                    mtime: entry.mtime,
+                    sampledAt: now,
+                    sizeAtTurnEnded: nextEndedSize
+                )
 
                 if growing {
                     growingLabels.insert(label)
+                    if openLabels.contains(label) {
+                        let flags = [
+                            openTurn ? "open" : nil,
+                            hotGrowth ? "hot" : nil,
+                            catchUpGrowth ? "catchup" : nil,
+                            postEndedGrowth ? "pastEnded" : nil,
+                        ].compactMap { $0 }.joined(separator: "+")
+                        growthHints.append(
+                            "\(label):\(flags):age=\(Int(age))s:gap=\(prev == nil ? -1 : Int(sampleGap))s"
+                        )
+                    }
                 }
 
                 let turnStatus = resolveTurnStatus(
@@ -95,6 +143,13 @@ final class TranscriptIndexer {
                 sessions.append(session)
                 byLabel[label, default: []].append(session)
             }
+        }
+
+        // Expose compact growth diagnostics for the scan breadcrumb (open projects only).
+        if !growthHints.isEmpty {
+            let crumbExtra = URL(fileURLWithPath: "/tmp/meocursor-growth.txt")
+            let body = growthHints.sorted().joined(separator: "\n") + "\n"
+            try? body.write(to: crumbExtra, atomically: true, encoding: .utf8)
         }
 
         sessions.sort { $0.modifiedAt > $1.modifiedAt }

@@ -2,8 +2,11 @@ import Foundation
 
 enum MCConfig {
     static let refreshInterval: TimeInterval = 1.0
-    /// Size/mtime delta considered "just grew".
+    /// Size/mtime delta considered "hot" growth while the scan pump is healthy (~1Hz).
     static let growingWindow: TimeInterval = 3.0
+    /// If the previous sample is older than this, any size/mtime advance is trusted even when
+    /// mtime age already exceeds `growingWindow` (covers App Nap / lid-sleep scan gaps).
+    static let catchUpSampleGap: TimeInterval = 2.5
     /// After turn_ended, keep STALE this long.
     static let staleWindow: TimeInterval = 8.0
     /// Open turn (last jsonl line ≠ turn_ended) stays BUSY while mtime within this.
