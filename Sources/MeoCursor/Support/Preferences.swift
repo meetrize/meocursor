@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 enum ProjectWallLayout: String, CaseIterable {
@@ -38,6 +39,11 @@ enum ProjectWallDensity: String, CaseIterable {
         case .compact: return "紧凑"
         }
     }
+}
+
+enum DisplayMode: String {
+    case portal
+    case toolbar
 }
 
 enum Preferences {
@@ -146,6 +152,40 @@ enum Preferences {
         set { defaults.set(newValue, forKey: Keys.activityPanelVisible) }
     }
 
+    /// Portal full window vs compact horizontal toolbar HUD.
+    static var displayMode: DisplayMode {
+        get {
+            if let raw = defaults.string(forKey: Keys.displayMode),
+               let value = DisplayMode(rawValue: raw) {
+                return value
+            }
+            return .portal
+        }
+        set { defaults.set(newValue.rawValue, forKey: Keys.displayMode) }
+    }
+
+    /// Toolbar-mode window alpha 0.5 when true (Portal always forces 1.0).
+    static var toolbarTransparent: Bool {
+        get { defaults.bool(forKey: Keys.toolbarTransparent) }
+        set { defaults.set(newValue, forKey: Keys.toolbarTransparent) }
+    }
+
+    /// Last toolbar window frame (screen coordinates). Nil until first toolbar session.
+    static var toolbarFrame: NSRect? {
+        get {
+            guard let raw = defaults.string(forKey: Keys.toolbarFrame), !raw.isEmpty else { return nil }
+            let rect = NSRectFromString(raw)
+            return rect.width > 0 && rect.height > 0 ? rect : nil
+        }
+        set {
+            if let newValue {
+                defaults.set(NSStringFromRect(newValue), forKey: Keys.toolbarFrame)
+            } else {
+                defaults.removeObject(forKey: Keys.toolbarFrame)
+            }
+        }
+    }
+
     private enum Keys {
         static let showClosed = "meocursor.showClosedProjectSessions"
         static let projectsRatio = "meocursor.projectsColumnRatio"
@@ -159,5 +199,8 @@ enum Preferences {
         static let evolutionFixedSectionRatio = "meocursor.evolutionFixedSectionRatio"
         static let windowPinnedOnTop = "meocursor.windowPinnedOnTop"
         static let activityPanelVisible = "meocursor.activityPanelVisible"
+        static let displayMode = "meocursor.displayMode"
+        static let toolbarTransparent = "meocursor.toolbarTransparent"
+        static let toolbarFrame = "meocursor.toolbarFrame"
     }
 }

@@ -2,27 +2,78 @@ import AppKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var mainWindowController: MainWindowController?
+    private var didBootstrap = false
+
+    private func bootTrace(_ message: String) {
+        let line = "\(message)\n"
+        fputs(line, stderr)
+        fflush(stderr)
+        let url = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Logs/MeoCursor-boot.log")
+        guard let data = line.data(using: .utf8) else { return }
+        if FileManager.default.fileExists(atPath: url.path),
+           let handle = try? FileHandle(forWritingTo: url) {
+            defer { try? handle.close() }
+            try? handle.seekToEnd()
+            try? handle.write(contentsOf: data)
+        } else {
+            try? data.write(to: url, options: .atomic)
+        }
+    }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
-        // Critical for apps without a nib: otherwise Dock may show but no window.
-        NSApp.setActivationPolicy(.regular)
-        installMainMenu()
+        bootTrace("willFinishLaunching")
+        // Safety net: some launch paths never deliver didFinishLaunching after our
+        // toolbar-panel experiments. Bootstrap on the next turn if needed.
+        DispatchQueue.main.async { [weak self] in
+            self?.bootTrace("main.async after willFinish")
+            self?.bootstrapIfNeeded(source: "async-after-willFinish")
+        }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // Force light chrome (controls / menus) regardless of system dark mode.
+        bootTrace("didFinishLaunching begin")
+        bootstrapIfNeeded(source: "didFinishLaunching")
+    }
+
+    private func bootstrapIfNeeded(source: String) {
+        guard !didBootstrap else {
+            bootTrace("bootstrap skipped (\(source)) — already done")
+            return
+        }
+        didBootstrap = true
+        bootTrace("bootstrap begin (\(source))")
+
         NSApp.appearance = NSAppearance(named: .aqua)
+        FontRegistration.registerBundledFonts()
+        installMainMenu()
+        bootTrace("menu installed")
 
         let controller = MainWindowController()
         mainWindowController = controller
-        controller.showWindow(nil)
-        controller.window?.makeKeyAndOrderFront(nil)
-        controller.startMonitoring()
+        bootTrace("MainWindowController ready")
+
+        controller.presentInitialUI()
+        bootTrace("presentInitialUI returned")
 
         NSApp.activate(ignoringOtherApps: true)
-
         let summary = ProcessScanner.debugSummary()
         NSLog("[MeoCursor] launch %@", summary)
+
+        // Automated self-test:
+        // MEOCURSOR_TEST_TOOLBAR=1 — enter toolbar, select projects, expand (crash repro).
+        if ProcessInfo.processInfo.environment["MEOCURSOR_TEST_TOOLBAR"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                self?.bootTrace("TEST enter toolbar via menuToggle")
+                self?.mainWindowController?.menuToggleToolbarMode(nil)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in
+                self?.bootTrace("TEST select projects then expand")
+                self?.mainWindowController?.runToolbarExpandCrashRepro()
+            }
+        }
+
+        bootTrace("launch done")
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -30,18 +81,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        true
+        if mainWindowController?.displayMode == .toolbar {
+            return false
+        }
+        return true
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        mainWindowController?.handleReopen()
+        return true
     }
 
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
-        true
+        false
+    }
+
+    func application(_ app: NSApplication, shouldRestoreSecureApplicationState coder: NSCoder) -> Bool {
+        false
+    }
+
+    func application(_ app: NSApplication, shouldSaveSecureApplicationState coder: NSCoder) -> Bool {
+        false
+    }
+
+    // Older AppKit restoration hooks (still consulted on some macOS builds).
+    @objc func application(_ app: NSApplication, shouldRestoreApplicationState coder: NSCoder) -> Bool {
+        false
+    }
+
+    @objc func application(_ app: NSApplication, shouldSaveApplicationState coder: NSCoder) -> Bool {
+        false
     }
 
     @objc func menuRefresh(_ sender: Any?) {
         mainWindowController?.menuRefresh(sender)
     }
 
-    // MARK: - Menu
+    @objc func menuToggleToolbarMode(_ sender: Any?) {
+        mainWindowController?.menuToggleToolbarMode(sender)
+    }
+
+    @objc func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(menuToggleToolbarMode(_:)) {
+            mainWindowController?.validateToolbarMenuItem(menuItem)
+            return true
+        }
+        return true
+    }
 
     private func installMainMenu() {
         let mainMenu = NSMenu()
@@ -99,6 +185,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         refreshItem.target = self
         viewMenu.addItem(refreshItem)
+        let toolbarItem = NSMenuItem(
+            title: "工具条模式",
+            action: #selector(menuToggleToolbarMode(_:)),
+            keyEquivalent: "t"
+        )
+        toolbarItem.keyEquivalentModifierMask = [.command, .shift]
+        toolbarItem.target = self
+        viewMenu.addItem(toolbarItem)
         viewMenu.addItem(NSMenuItem.separator())
         viewMenu.addItem(
             withTitle: "进入全屏",
@@ -119,7 +213,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             keyEquivalent: ""
         )
         NSApp.windowsMenu = windowMenu
-
         NSApp.mainMenu = mainMenu
     }
 }

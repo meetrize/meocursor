@@ -438,7 +438,7 @@ open build/Build/Products/Debug/MeoCursor.app
 1. 会话摘要：读 `conversation_summaries` 或 jsonl 首条 user_query 标题（截断）  
 2. 子代理（subagents）折叠树  
 3. Cloud / worker 面板  
-4. 菜单栏精简模式（Busy 数角标）  
+4. 菜单栏精简模式（Busy 数角标）——与已落地的 **工具条模式**（水平 HUD，见 [`toolbar-mode-plan.md`](./toolbar-mode-plan.md)）形态不同  
 5. 可编辑 Portal 栅格（对标 meostock portal）  
 6. 通知：某项目由 Busy→Idle 时系统通知  
 7. 可选窗口「动了吗」弱信号（截窗 hash，仍不做 OCR）  

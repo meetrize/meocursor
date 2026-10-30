@@ -70,6 +70,7 @@ enum AccessibilityPermission {
     }
 
     private static func presentSettingsAlert() {
+        // Non-modal: runModal() blocks the portal (toolbar button looks dead, list unusable).
         let alert = NSAlert()
         alert.messageText = "需要「辅助功能 / 设备与数据访问」权限"
         alert.informativeText = """
@@ -85,9 +86,36 @@ enum AccessibilityPermission {
         alert.alertStyle = .informational
         alert.addButton(withTitle: "打开系统设置")
         alert.addButton(withTitle: "稍后")
-        let response = alert.runModal()
-        if response == .alertFirstButtonReturn {
+        // Never use runModal(): it blocks the portal so toolbar / list look dead.
+        // Never sheet onto the borderless toolbar panel — expand/orderOut with an
+        // attached sheet crashes AppKit.
+        if let host = suitableSheetHost() {
+            NSLog("[MeoCursor] presenting Accessibility settings alert (sheet)")
+            alert.beginSheetModal(for: host) { response in
+                if response == .alertFirstButtonReturn {
+                    openSystemSettings()
+                }
+            }
+        } else {
+            NSLog("[MeoCursor] Accessibility guide — no sheet host, opening Settings")
             openSystemSettings()
         }
+    }
+
+    /// Prefer a visible portal-sized window; skip tiny / hidden HUD hosts.
+    private static func suitableSheetHost() -> NSWindow? {
+        let ranked = ([NSApp.keyWindow, NSApp.mainWindow] + NSApp.windows)
+            .compactMap { $0 }
+        var seen = Set<ObjectIdentifier>()
+        for win in ranked {
+            let id = ObjectIdentifier(win)
+            guard seen.insert(id).inserted else { continue }
+            guard win.isVisible else { continue }
+            guard win.frame.height >= 120, win.frame.width >= 320 else { continue }
+            // Borderless HUD panels are not safe sheet hosts.
+            if win.styleMask.contains(.borderless), win is NSPanel { continue }
+            return win
+        }
+        return nil
     }
 }

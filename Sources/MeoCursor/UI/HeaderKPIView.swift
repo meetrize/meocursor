@@ -27,6 +27,8 @@ final class HeaderKPIView: NSView {
     var onToggleActivityPanel: ((Bool) -> Void)?
     /// Invoked when the user clicks the toolbar refresh control (or ⌘R).
     var onRefresh: (() -> Void)?
+    /// Invoked when the user enters compact toolbar display mode.
+    var onEnterToolbarMode: (() -> Void)?
 
     private let brandLabel = NSTextField(labelWithString: "MeoCursor")
     private let liveDot = PulseDotView()
@@ -34,17 +36,21 @@ final class HeaderKPIView: NSView {
     private let refreshLabel = NSTextField(labelWithString: "")
     private let refreshButton = NSButton()
 
-    private let projectsValue = NSTextField(labelWithString: "0")
+    private let projectsValue = KPIDigitView()
     private let projectsCaption = NSTextField(labelWithString: "项目")
     private let projectsIcon = NSImageView()
-    private let busyValue = NSTextField(labelWithString: "0")
+    private let busyValue = KPIDigitView()
     private let busyCaption = NSTextField(labelWithString: "忙碌")
     private let busyIcon = NSImageView()
-    private let sessionsValue = NSTextField(labelWithString: "0")
+    private let sessionsValue = KPIDigitView()
     private let sessionsCaption = NSTextField(labelWithString: "会话")
     private let sessionsIcon = NSImageView()
+    private var projectsMetric: NSStackView!
+    private var busyMetric: NSStackView!
+    private var sessionsMetric: NSStackView!
 
     private let activityPanelButton = NSButton()
+    private let toolbarModeButton = NSButton()
     private let pinButton = NSButton()
     private var isPinned = false
     private var isActivityPanelVisible = true
@@ -85,19 +91,21 @@ final class HeaderKPIView: NSView {
         configureMetricIcon(busyIcon, symbol: "bolt.fill", tip: "忙碌")
         configureMetricIcon(sessionsIcon, symbol: "bubble.left.and.bubble.right", tip: "会话")
 
-        for (value, caption) in [
-            (projectsValue, projectsCaption),
-            (busyValue, busyCaption),
-            (sessionsValue, sessionsCaption),
-        ] {
+        for caption in [projectsCaption, busyCaption, sessionsCaption] {
             caption.font = Theme.monoFont(size: 11)
             caption.textColor = Theme.secondaryText
-            value.font = Theme.titleFont(size: 13)
+        }
+        for value in [projectsValue, busyValue, sessionsValue] {
+            value.setFontSize(13)
             value.textColor = Theme.primaryText
         }
+        projectsValue.setTip("打开项目")
+        busyValue.setTip("忙碌")
+        sessionsValue.setTip("会话")
 
         configureRefreshButton()
         configureActivityPanelButton()
+        configureToolbarModeButton()
         configurePinButton()
 
         brandSpacer = spacer(width: 14)
@@ -106,6 +114,10 @@ final class HeaderKPIView: NSView {
         let m2 = spacer(width: 18)
         trailingSpacer = spacer(width: 14)
         metricSpacers = [m1, m2]
+
+        projectsMetric = metricInline(caption: projectsCaption, icon: projectsIcon, value: projectsValue)
+        busyMetric = metricInline(caption: busyCaption, icon: busyIcon, value: busyValue)
+        sessionsMetric = metricInline(caption: sessionsCaption, icon: sessionsIcon, value: sessionsValue)
 
         let stack = NSStackView(views: [
             brandLabel,
@@ -116,13 +128,14 @@ final class HeaderKPIView: NSView {
             refreshButton,
             refreshLabel,
             NSView(), // flexible middle
-            metricInline(caption: projectsCaption, icon: projectsIcon, value: projectsValue),
+            projectsMetric,
             m1,
-            metricInline(caption: busyCaption, icon: busyIcon, value: busyValue),
+            busyMetric,
             m2,
-            metricInline(caption: sessionsCaption, icon: sessionsIcon, value: sessionsValue),
+            sessionsMetric,
             trailingSpacer,
             activityPanelButton,
+            toolbarModeButton,
             pinButton,
         ])
         stack.orientation = .horizontal
@@ -139,7 +152,7 @@ final class HeaderKPIView: NSView {
             projectsCaption, projectsValue, projectsIcon,
             busyCaption, busyValue, busyIcon,
             sessionsCaption, sessionsValue, sessionsIcon,
-            refreshButton, activityPanelButton, pinButton, liveDot,
+            refreshButton, activityPanelButton, toolbarModeButton, pinButton, liveDot,
         ] as [NSView] {
             view.setContentCompressionResistancePriority(.fittingSizeCompression, for: .horizontal)
             view.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -165,6 +178,8 @@ final class HeaderKPIView: NSView {
             refreshButton.heightAnchor.constraint(equalToConstant: 26),
             activityPanelButton.widthAnchor.constraint(equalToConstant: 26),
             activityPanelButton.heightAnchor.constraint(equalToConstant: 26),
+            toolbarModeButton.widthAnchor.constraint(equalToConstant: 26),
+            toolbarModeButton.heightAnchor.constraint(equalToConstant: 26),
             pinButton.widthAnchor.constraint(equalToConstant: 26),
             pinButton.heightAnchor.constraint(equalToConstant: 26),
             hairline.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -211,12 +226,12 @@ final class HeaderKPIView: NSView {
         refreshLabel.stringValue = String(format: "· %.1f 秒", snapshot.kpi.refreshInterval)
         updateRefreshToolTip()
         projectsValue.stringValue = "\(snapshot.kpi.projectCount)"
-        projectsValue.toolTip = "项目 \(snapshot.kpi.projectCount)"
+        projectsValue.setTip("打开项目")
         busyValue.stringValue = "\(snapshot.kpi.busyCount)"
-        busyValue.toolTip = "忙碌 \(snapshot.kpi.busyCount)"
+        busyValue.setTip("忙碌")
         busyValue.textColor = snapshot.kpi.busyCount > 0 ? Theme.busy : Theme.primaryText
         sessionsValue.stringValue = "\(snapshot.kpi.sessionCount)"
-        sessionsValue.toolTip = "会话 \(snapshot.kpi.sessionCount)"
+        sessionsValue.setTip("会话")
     }
 
     /// Brief highlight after a manual refresh is triggered.
@@ -283,6 +298,7 @@ final class HeaderKPIView: NSView {
         liveDot.isHidden = numbersOnly
         refreshButton.isHidden = numbersOnly
         activityPanelButton.isHidden = numbersOnly
+        toolbarModeButton.isHidden = numbersOnly
         pinButton.isHidden = numbersOnly
         trailingSpacer.isHidden = numbersOnly
 
@@ -302,7 +318,7 @@ final class HeaderKPIView: NSView {
 
         let valueFontSize: CGFloat = numbersOnly ? (stacked ? 12 : 13) : 13
         for value in [projectsValue, busyValue, sessionsValue] {
-            value.font = Theme.titleFont(size: valueFontSize)
+            value.setFontSize(valueFontSize)
             value.setContentCompressionResistancePriority(
                 numbersOnly ? .defaultHigh : .fittingSizeCompression,
                 for: .horizontal
@@ -391,6 +407,27 @@ final class HeaderKPIView: NSView {
         }
     }
 
+    private func configureToolbarModeButton() {
+        toolbarModeButton.bezelStyle = .inline
+        toolbarModeButton.isBordered = false
+        toolbarModeButton.setButtonType(.momentaryChange)
+        toolbarModeButton.imagePosition = .imageOnly
+        toolbarModeButton.focusRingType = .none
+        toolbarModeButton.target = self
+        toolbarModeButton.action = #selector(toolbarModeClicked(_:))
+        toolbarModeButton.toolTip = "工具条模式（⌘⇧T）"
+        toolbarModeButton.contentTintColor = Theme.secondaryText
+        if #available(macOS 11.0, *) {
+            toolbarModeButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
+            toolbarModeButton.image = NSImage(
+                systemSymbolName: "rectangle.topthird.inset.filled",
+                accessibilityDescription: "工具条模式"
+            )
+        } else {
+            toolbarModeButton.title = "▬"
+        }
+    }
+
     private func configurePinButton() {
         pinButton.bezelStyle = .inline
         pinButton.isBordered = false
@@ -407,6 +444,10 @@ final class HeaderKPIView: NSView {
 
     @objc private func activityPanelClicked(_ sender: NSButton) {
         setActivityPanelVisible(!isActivityPanelVisible, notify: true)
+    }
+
+    @objc private func toolbarModeClicked(_ sender: Any?) {
+        onEnterToolbarMode?()
     }
 
     @objc private func pinClicked(_ sender: NSButton) {
@@ -438,7 +479,7 @@ final class HeaderKPIView: NSView {
     }
 
     /// Horizontal metric: caption/icon + value.
-    private func metricInline(caption: NSTextField, icon: NSImageView, value: NSTextField) -> NSStackView {
+    private func metricInline(caption: NSTextField, icon: NSImageView, value: KPIDigitView) -> NSStackView {
         let s = NSStackView(views: [caption, icon, value])
         s.orientation = .horizontal
         s.alignment = .centerY

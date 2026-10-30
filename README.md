@@ -14,6 +14,8 @@
 | [`docs/phase1-plan.md`](docs/phase1-plan.md) | 一期拆分与验收 |
 | [`docs/signals.md`](docs/signals.md) | Cursor 信号实测备忘 |
 | [`docs/evolution-plan.md`](docs/evolution-plan.md) | AI 自进化区方案（P0/P1） |
+| [`docs/toolbar-mode-plan.md`](docs/toolbar-mode-plan.md) | 工具条模式升级方案 |
+| [`docs/android-relay-plan.md`](docs/android-relay-plan.md) | Android 手机端 + 中转服务完整方案 |
 | [`.cursor/skills/ai-self-evolve/`](.cursor/skills/ai-self-evolve/) | 自进化 Skill（可迭代） |
 
 ## 构建 / 安装 / 运行
@@ -58,6 +60,7 @@ INSTALL_DIR="$HOME/Applications" ./Scripts/install.sh
 | 项目布局 | 标题旁切换 **列表 / 卡片 / 图标 / 看板**；右侧可选 **舒适 / 标准 / 紧凑** 密度；偏好会记住。卡片与图标按栏宽自适应列数；看板按忙碌/刚停/空闲分列（左栏过窄时降级为分组列表） |
 | AI 自进化区 | 分两块：①固定提问（下一步/完善/创新等）点选发给 Cursor；②回答拆解为可点选提示词。支持「点选直发」「建议即发」「解析回答」（见 `docs/evolution-plan.md`） |
 | 底部提示词 | 先点左侧项目，在自进化区下方输入框写提示词；Return / ⌘Return /「发送」→ 切到该项目 Cursor 窗口，粘贴到 AI 输入框并回车发送（需辅助功能权限） |
+| 工具条模式 | Header「工具条」或 ⌘⇧T：收成水平监控条（开/忙/史 + 项目芯片 + 历史菜单 + 半透明/钉住/展开）；再按 ⌘⇧T 或「展开」恢复完整 Portal |
 | 清除过滤 | Activity 标题旁「清除过滤」 |
 | 悬停会话行 | 完整提示词 / AI 回答（tooltip） |
 | 点击会话行 | Finder 定位对应 `.jsonl` |

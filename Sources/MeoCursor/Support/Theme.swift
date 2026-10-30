@@ -29,7 +29,13 @@ enum Theme {
         }
     }
 
+    /// 7-segment LCD digits ([DSEG](https://github.com/keshikan/DSEG), OFL-1.1).
     static func kpiFont(size: CGFloat) -> NSFont {
+        FontRegistration.registerBundledFonts()
+        if let dseg = NSFont(name: "DSEG7Classic-Bold", size: size) {
+            return dseg
+        }
+        // Fallback if the bundle font failed to register.
         if let rounded = NSFont(name: "SFProRounded-Bold", size: size)
             ?? NSFont(name: ".AppleSystemUIFontRounded-Bold", size: size) {
             return rounded
