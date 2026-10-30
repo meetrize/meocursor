@@ -15,8 +15,8 @@ final class PortalRootView: NSView {
     private var isDraggingSplit = false
     private var isActivityPanelVisible = true
 
-    private static let minProjectsWidth: CGFloat = 200
-    private static let minActivityWidth: CGFloat = 240
+    private static let minProjectsWidth: CGFloat = 140
+    private static let minActivityWidth: CGFloat = 160
     private static let dividerHitWidth: CGFloat = 8
 
     override init(frame frameRect: NSRect) {

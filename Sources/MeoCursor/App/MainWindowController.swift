@@ -24,7 +24,7 @@ final class MainWindowController: NSWindowController {
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
         window.backgroundColor = Theme.background
-        window.minSize = NSSize(width: 420, height: 320)
+        window.minSize = NSSize(width: 280, height: 220)
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.isReleasedWhenClosed = false
         window.toolbar = nil
@@ -117,7 +117,7 @@ final class MainWindowController: NSWindowController {
         if window.setFrameUsingName("MeoCursor.MainPortal") {
             let frame = window.frame
             let visible = NSScreen.screens.map(\.visibleFrame).first { $0.intersects(frame) }
-            if frame.width >= 400, frame.height >= 300, visible != nil {
+            if frame.width >= 280, frame.height >= 220, visible != nil {
                 return
             }
         }

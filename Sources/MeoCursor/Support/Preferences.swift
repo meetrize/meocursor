@@ -14,6 +14,16 @@ enum ProjectWallLayout: String, CaseIterable {
         case .board: return "看板"
         }
     }
+
+    /// SF Symbol for compact chrome (narrow window).
+    var symbolName: String {
+        switch self {
+        case .list: return "list.bullet"
+        case .cards: return "rectangle.grid.2x2"
+        case .icons: return "square.grid.3x3"
+        case .board: return "rectangle.split.3x1"
+        }
+    }
 }
 
 enum ProjectWallDensity: String, CaseIterable {

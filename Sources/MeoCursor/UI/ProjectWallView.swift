@@ -1,8 +1,11 @@
 import AppKit
 
 /// Project wall with list / cards / icons / board layouts.
+/// Narrow widths switch layout tabs to icons and restack the chrome so it does not crowd.
 final class ProjectWallView: NSView {
     var onSelectProject: ((String) -> Void)?
+
+    private static let compactChromeWidth: CGFloat = 340
 
     private let titleLabel = NSTextField(labelWithString: "项目")
     private let layoutControl = NSSegmentedControl()
@@ -18,6 +21,7 @@ final class ProjectWallView: NSView {
     private var lastSignature: String = ""
     private var layoutMode: ProjectWallLayout = Preferences.projectWallLayout
     private var density: ProjectWallDensity = Preferences.projectWallDensity
+    private var usesIconTabs = false
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -68,6 +72,8 @@ final class ProjectWallView: NSView {
         emptyLabel.alignment = .center
         emptyLabel.isHidden = true
         addSubview(emptyLabel)
+
+        applyTabChrome(iconMode: false)
     }
 
     @available(*, unavailable)
@@ -75,28 +81,67 @@ final class ProjectWallView: NSView {
 
     override func layout() {
         super.layout()
-        let topY = bounds.height - 30
-        titleLabel.frame = NSRect(x: 16, y: topY, width: 36, height: 20)
-
-        let densityW: CGFloat = 72
-        densityButton.frame = NSRect(
-            x: bounds.width - 12 - densityW,
-            y: topY - 2,
-            width: densityW,
-            height: 24
-        )
-
-        let controlX = titleLabel.frame.maxX + 10
-        let controlW = max(160, densityButton.frame.minX - controlX - 8)
-        layoutControl.frame = NSRect(x: controlX, y: topY - 2, width: controlW, height: 24)
-        // Fit segment widths
-        let segW = max(36, floor((controlW - 8) / CGFloat(layoutControl.segmentCount)))
-        for i in 0..<layoutControl.segmentCount {
-            layoutControl.setWidth(segW, forSegment: i)
+        let compact = bounds.width < Self.compactChromeWidth
+        if compact != usesIconTabs {
+            usesIconTabs = compact
+            applyTabChrome(iconMode: compact)
         }
 
-        scroll.frame = NSRect(x: 0, y: 0, width: bounds.width, height: max(0, bounds.height - 36))
-        emptyLabel.frame = bounds.insetBy(dx: 24, dy: 80)
+        let pad: CGFloat = compact ? 10 : 16
+        let chromeH: CGFloat
+        if compact {
+            // Two-row chrome: title + density on top, icon tabs below — avoids crowding.
+            chromeH = 52
+            let topY = bounds.height - 18
+            titleLabel.font = Theme.monoFont(size: 10)
+            titleLabel.sizeToFit()
+            let titleW = max(28, titleLabel.fittingSize.width)
+            titleLabel.frame = NSRect(x: pad, y: topY - 2, width: titleW, height: 14)
+
+            let densityW: CGFloat = 56
+            densityButton.frame = NSRect(
+                x: bounds.width - pad - densityW,
+                y: topY - 6,
+                width: densityW,
+                height: 22
+            )
+
+            let controlY = bounds.height - 46
+            let controlX = pad
+            let controlW = max(120, bounds.width - pad * 2)
+            layoutControl.frame = NSRect(x: controlX, y: controlY, width: controlW, height: 24)
+            let segW = max(28, floor((controlW - 8) / CGFloat(layoutControl.segmentCount)))
+            for i in 0..<layoutControl.segmentCount {
+                layoutControl.setWidth(segW, forSegment: i)
+            }
+        } else {
+            chromeH = 36
+            let topY = bounds.height - 30
+            titleLabel.font = Theme.monoFont(size: 11)
+            titleLabel.sizeToFit()
+            let titleW = max(32, titleLabel.fittingSize.width)
+            // Sit title left; tabs take remaining space before density.
+            titleLabel.frame = NSRect(x: pad, y: topY + 2, width: titleW, height: 16)
+
+            let densityW: CGFloat = 72
+            densityButton.frame = NSRect(
+                x: bounds.width - 12 - densityW,
+                y: topY - 2,
+                width: densityW,
+                height: 24
+            )
+
+            let controlX = titleLabel.frame.maxX + 12
+            let controlW = max(160, densityButton.frame.minX - controlX - 8)
+            layoutControl.frame = NSRect(x: controlX, y: topY - 2, width: controlW, height: 24)
+            let segW = max(40, floor((controlW - 8) / CGFloat(layoutControl.segmentCount)))
+            for i in 0..<layoutControl.segmentCount {
+                layoutControl.setWidth(segW, forSegment: i)
+            }
+        }
+
+        scroll.frame = NSRect(x: 0, y: 0, width: bounds.width, height: max(0, bounds.height - chromeH))
+        emptyLabel.frame = bounds.insetBy(dx: 24, dy: max(60, chromeH + 24))
         relayoutItems()
     }
 
@@ -135,6 +180,23 @@ final class ProjectWallView: NSView {
     }
 
     // MARK: - Controls
+
+    private func applyTabChrome(iconMode: Bool) {
+        for (i, mode) in ProjectWallLayout.allCases.enumerated() {
+            layoutControl.setToolTip(mode.title, forSegment: i)
+            if iconMode, #available(macOS 11.0, *) {
+                let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .medium)
+                let image = NSImage(systemSymbolName: mode.symbolName, accessibilityDescription: mode.title)?
+                    .withSymbolConfiguration(config)
+                layoutControl.setImage(image, forSegment: i)
+                layoutControl.setLabel("", forSegment: i)
+                layoutControl.setImageScaling(.scaleProportionallyDown, forSegment: i)
+            } else {
+                layoutControl.setImage(nil, forSegment: i)
+                layoutControl.setLabel(mode.title, forSegment: i)
+            }
+        }
+    }
 
     @objc private func layoutChanged(_ sender: NSSegmentedControl) {
         let idx = sender.selectedSegment

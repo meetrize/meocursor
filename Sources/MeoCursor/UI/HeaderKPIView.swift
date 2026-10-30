@@ -2,10 +2,14 @@ import AppKit
 import QuartzCore
 
 /// Compact titlebar strip. Leading inset clears the traffic lights under `fullSizeContentView`.
+/// Narrow widths switch metric captions / status text to icons so the bar stays uncrowded.
 final class HeaderKPIView: NSView {
     /// Space reserved for close / minimize / zoom on the left.
     static let trafficLightClearance: CGFloat = 86
     static let preferredHeight: CGFloat = 36
+
+    private static let compactWidth: CGFloat = 620
+    private static let ultraCompactWidth: CGFloat = 420
 
     /// Invoked when the user toggles the pin (always-on-top) control.
     var onTogglePin: ((Bool) -> Void)?
@@ -16,16 +20,34 @@ final class HeaderKPIView: NSView {
     private let liveDot = PulseDotView()
     private let liveLabel = NSTextField(labelWithString: "在线")
     private let refreshLabel = NSTextField(labelWithString: "")
+    private let refreshIcon = NSImageView()
+
     private let projectsValue = NSTextField(labelWithString: "0")
     private let projectsCaption = NSTextField(labelWithString: "项目")
+    private let projectsIcon = NSImageView()
     private let busyValue = NSTextField(labelWithString: "0")
     private let busyCaption = NSTextField(labelWithString: "忙碌")
+    private let busyIcon = NSImageView()
     private let sessionsValue = NSTextField(labelWithString: "0")
     private let sessionsCaption = NSTextField(labelWithString: "会话")
+    private let sessionsIcon = NSImageView()
+
     private let activityPanelButton = NSButton()
     private let pinButton = NSButton()
     private var isPinned = false
     private var isActivityPanelVisible = true
+
+    private var brandSpacer: NSView!
+    private var liveSpacer: NSView!
+    private var metricSpacers: [NSView] = []
+    private var trailingSpacer: NSView!
+    private var chromeMode: ChromeMode = .regular
+
+    private enum ChromeMode {
+        case regular
+        case compact
+        case ultra
+    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -38,6 +60,12 @@ final class HeaderKPIView: NSView {
         liveLabel.textColor = Theme.secondaryText
         refreshLabel.font = Theme.monoFont(size: 11)
         refreshLabel.textColor = Theme.secondaryText
+
+        configureMetricIcon(projectsIcon, symbol: "folder", tip: "项目")
+        configureMetricIcon(busyIcon, symbol: "bolt.fill", tip: "忙碌")
+        configureMetricIcon(sessionsIcon, symbol: "bubble.left.and.bubble.right", tip: "会话")
+        configureMetricIcon(refreshIcon, symbol: "arrow.clockwise", tip: "刷新间隔")
+        refreshIcon.contentTintColor = Theme.secondaryText
 
         for (value, caption) in [
             (projectsValue, projectsCaption),
@@ -53,19 +81,28 @@ final class HeaderKPIView: NSView {
         configureActivityPanelButton()
         configurePinButton()
 
+        brandSpacer = spacer(width: 14)
+        liveSpacer = spacer(width: 6)
+        let m1 = spacer(width: 18)
+        let m2 = spacer(width: 18)
+        trailingSpacer = spacer(width: 14)
+        metricSpacers = [m1, m2]
+
         let stack = NSStackView(views: [
             brandLabel,
-            spacer(width: 14),
+            brandSpacer,
             liveDot,
             liveLabel,
+            liveSpacer,
+            refreshIcon,
             refreshLabel,
             NSView(), // flexible middle
-            metricInline(projectsCaption, projectsValue),
-            spacer(width: 18),
-            metricInline(busyCaption, busyValue),
-            spacer(width: 18),
-            metricInline(sessionsCaption, sessionsValue),
-            spacer(width: 14),
+            metricInline(caption: projectsCaption, icon: projectsIcon, value: projectsValue),
+            m1,
+            metricInline(caption: busyCaption, icon: busyIcon, value: busyValue),
+            m2,
+            metricInline(caption: sessionsCaption, icon: sessionsIcon, value: sessionsValue),
+            trailingSpacer,
             activityPanelButton,
             pinButton,
         ])
@@ -98,21 +135,43 @@ final class HeaderKPIView: NSView {
 
         setActivityPanelVisible(Preferences.activityPanelVisible, notify: false)
         setPinned(Preferences.windowPinnedOnTop, notify: false)
+        applyChromeMode(.regular)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        let mode: ChromeMode
+        if bounds.width < Self.ultraCompactWidth {
+            mode = .ultra
+        } else if bounds.width < Self.compactWidth {
+            mode = .compact
+        } else {
+            mode = .regular
+        }
+        if mode != chromeMode {
+            chromeMode = mode
+            applyChromeMode(mode)
+        }
+    }
 
     func apply(_ snapshot: PortalSnapshot) {
         let live = snapshot.kpi.liveOK && snapshot.presence != .notRunning
         liveDot.setActive(live, color: live ? Theme.liveGreen : Theme.liveRed)
         liveLabel.stringValue = live ? "在线" : "离线"
         liveLabel.textColor = live ? Theme.liveGreen : Theme.liveRed
+        liveDot.toolTip = live ? "在线" : "离线"
         refreshLabel.stringValue = String(format: "· 刷新 %.1f 秒", snapshot.kpi.refreshInterval)
+        refreshIcon.toolTip = String(format: "刷新间隔 %.1f 秒", snapshot.kpi.refreshInterval)
         projectsValue.stringValue = "\(snapshot.kpi.projectCount)"
+        projectsValue.toolTip = "项目 \(snapshot.kpi.projectCount)"
         busyValue.stringValue = "\(snapshot.kpi.busyCount)"
+        busyValue.toolTip = "忙碌 \(snapshot.kpi.busyCount)"
         busyValue.textColor = snapshot.kpi.busyCount > 0 ? Theme.busy : Theme.primaryText
         sessionsValue.stringValue = "\(snapshot.kpi.sessionCount)"
+        sessionsValue.toolTip = "会话 \(snapshot.kpi.sessionCount)"
     }
 
     func setPinned(_ pinned: Bool, notify: Bool = true) {
@@ -129,6 +188,57 @@ final class HeaderKPIView: NSView {
         if notify {
             onToggleActivityPanel?(visible)
         }
+    }
+
+    // MARK: - Chrome density
+
+    private func applyChromeMode(_ mode: ChromeMode) {
+        let iconMetrics = mode != .regular
+        let hideStatusText = mode != .regular
+        let hideBrand = mode == .ultra
+        let tight = mode != .regular
+
+        brandLabel.isHidden = hideBrand
+        brandSpacer.isHidden = hideBrand
+        liveLabel.isHidden = hideStatusText
+        liveSpacer.isHidden = hideStatusText
+        refreshLabel.isHidden = hideStatusText
+        refreshIcon.isHidden = !hideStatusText
+
+        projectsCaption.isHidden = iconMetrics
+        projectsIcon.isHidden = !iconMetrics
+        busyCaption.isHidden = iconMetrics
+        busyIcon.isHidden = !iconMetrics
+        sessionsCaption.isHidden = iconMetrics
+        sessionsIcon.isHidden = !iconMetrics
+
+        setSpacerWidth(brandSpacer, tight ? 8 : 14)
+        setSpacerWidth(liveSpacer, tight ? 4 : 6)
+        for s in metricSpacers {
+            setSpacerWidth(s, tight ? 10 : 18)
+        }
+        setSpacerWidth(trailingSpacer, tight ? 8 : 14)
+    }
+
+    private func setSpacerWidth(_ view: NSView, _ width: CGFloat) {
+        for c in view.constraints where c.firstAttribute == .width && c.firstItem as? NSView == view {
+            c.constant = width
+            return
+        }
+    }
+
+    private func configureMetricIcon(_ view: NSImageView, symbol: String, tip: String) {
+        view.imageScaling = .scaleProportionallyDown
+        view.toolTip = tip
+        if #available(macOS 11.0, *) {
+            view.image = NSImage(systemSymbolName: symbol, accessibilityDescription: tip)
+            view.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)
+        }
+        view.contentTintColor = Theme.secondaryText
+        view.translatesAutoresizingMaskIntoConstraints = false
+        view.widthAnchor.constraint(equalToConstant: 14).isActive = true
+        view.heightAnchor.constraint(equalToConstant: 14).isActive = true
+        view.isHidden = true
     }
 
     private func configureActivityPanelButton() {
@@ -191,12 +301,12 @@ final class HeaderKPIView: NSView {
         pinButton.toolTip = isPinned ? "取消钉住（恢复普通层级）" : "钉在最上层"
     }
 
-    /// Horizontal metric: `项目  5`
-    private func metricInline(_ caption: NSTextField, _ value: NSTextField) -> NSStackView {
-        let s = NSStackView(views: [caption, value])
+    /// Horizontal metric: caption/icon + value.
+    private func metricInline(caption: NSTextField, icon: NSImageView, value: NSTextField) -> NSStackView {
+        let s = NSStackView(views: [caption, icon, value])
         s.orientation = .horizontal
-        s.alignment = .lastBaseline
-        s.spacing = 6
+        s.alignment = .centerY
+        s.spacing = 5
         return s
     }
 
