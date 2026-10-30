@@ -6,6 +6,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// Lazily created so AppKit is fully up before the panel exists.
     private var toolbarPanel: ToolbarPanel?
     private var toolbarView: ToolbarModeView? { toolbarPanel?.toolbarView }
+    private var statusBar: StatusBarController?
     private var bridgeAgent: BridgeAgent?
     private var remotePanel: RemoteAccessPanelController?
     private var remotePrefsObserver: NSObjectProtocol?
@@ -93,6 +94,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 }
             }
         }
+
+        let bar = StatusBarController()
+        bar.onSelectProject = { [weak self] id in
+            self?.viewModel.selectProject(id)
+        }
+        bar.onShowPortal = { [weak self] in
+            self?.handleReopen()
+        }
+        bar.install()
+        statusBar = bar
 
         root.header.onTogglePin = { [weak self] pinned in
             self?.applyPinnedOnTop(pinned, persist: true)
@@ -250,6 +261,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         persistToolbarFrameIfNeeded()
         bridgeAgent?.stop()
         bridgeAgent = nil
+        statusBar?.remove()
+        statusBar = nil
         viewModel.stop()
         if let remotePrefsObserver {
             NotificationCenter.default.removeObserver(remotePrefsObserver)
@@ -541,6 +554,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if displayMode == .toolbar {
             toolbarView?.apply(snapshot)
         }
+        statusBar?.apply(snapshot)
         bridgeAgent?.publishSnapshot(snapshot)
     }
 
