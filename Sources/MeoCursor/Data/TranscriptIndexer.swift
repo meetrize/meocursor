@@ -53,18 +53,23 @@ final class TranscriptIndexer {
             bySlug[slug, default: []].append((url, size, mtime))
         }
 
-        // Side-channel activity (tools / terminals) — earlier Busy than transcript flush.
-        var sideHotBySlug: [String: Bool] = [:]
-        for slug in bySlug.keys {
+        // Side-channel activity (tools / terminals / AgentStores / parentless sessions)
+        // — earlier Busy than transcript flush; sustains Busy after premature turn_ended.
+        var sideHotBySlug: [String: String] = [:] // slug → reason tag
+        let slugsToProbe = Set(bySlug.keys).union(openProjectSlugs(root: root, openLabels: openLabels))
+        for slug in slugsToProbe {
             let projectDir = root.appendingPathComponent(slug, isDirectory: true)
-            sideHotBySlug[slug] = hasRecentSideActivity(projectDir: projectDir, now: now)
+            if let reason = sideActivityReason(projectDir: projectDir, now: now) {
+                sideHotBySlug[slug] = reason
+            }
         }
 
         for (slug, entries) in bySlug {
             let sorted = entries.sorted { $0.mtime > $1.mtime }
             let limited = Array(sorted.prefix(MCConfig.maxSessionsPerProject))
             let label = PathSlug.resolveLabel(slug: slug, openLabels: openLabels)
-            let sideHot = sideHotBySlug[slug] ?? false
+            let sideReason = sideHotBySlug[slug]
+            let sideHot = sideReason != nil
             if sideHot, openLabels.contains(label) {
                 growingLabels.insert(label)
             }
@@ -159,7 +164,7 @@ final class TranscriptIndexer {
                             catchUpGrowth ? "catchup" : nil,
                             postEndedGrowth ? "pastEnded" : nil,
                             incomplete ? "partial" : nil,
-                            sideHot ? "tools" : nil,
+                            sideReason.map { "side(\($0))" },
                         ].compactMap { $0 }.joined(separator: "+")
                         growthHints.append(
                             "\(label):\(flags):age=\(Int(age))s:gap=\(prev == nil ? -1 : Int(sampleGap))s:ended=\(tail.sawTurnEnded ? 1 : 0):kind=\(tail.lastLineKind)"
@@ -193,19 +198,54 @@ final class TranscriptIndexer {
             }
         }
 
-        // Open workspaces with hot tools but no transcript rows still count as growing.
-        for projectDir in (try? fm.contentsOfDirectory(
-            at: root,
-            includingPropertiesForKeys: [.isDirectoryKey],
-            options: [.skipsHiddenFiles]
-        )) ?? [] {
-            let slug = projectDir.lastPathComponent
-            guard hasRecentSideActivity(projectDir: projectDir, now: now) else { continue }
+        // Subagent jsonl growth (not shown in feed) — parent may be silent/missing.
+        for url in collectSubagentTranscriptFiles(root: root) {
+            guard let slug = PathSlug.projectSlug(fromTranscriptFile: url) else { continue }
+            let label = PathSlug.resolveLabel(slug: slug, openLabels: openLabels)
+            guard openLabels.contains(label) else { continue }
+            let values = (try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]))
+            let size = Int64(values?.fileSize ?? 0)
+            let mtime = values?.contentModificationDate ?? .distantPast
+            let pathKey = "sub:" + url.path
+            let prev = samples[pathKey]
+            let age = now.timeIntervalSince(mtime)
+            let tail = TranscriptTailReader.inspect(url: url)
+            let sizeGrew = prev.map { size > $0.size } ?? false
+            let mtimeGrew = prev.map { mtime > $0.mtime } ?? false
+            let delta = sizeGrew || mtimeGrew
+            let incomplete = tail.hasIncompleteTrailer
+            let inspectOK = tail.lastLineKind != "error" && tail.lastLineKind != "missing"
+            let openTurn =
+                inspectOK
+                && !tail.sawTurnEnded
+                && (age <= MCConfig.openTurnSoftWindow || incomplete || (sideHotBySlug[slug] != nil))
+            let hot =
+                (inspectOK && !tail.sawTurnEnded && delta && age <= MCConfig.growingWindow)
+                || incomplete
+                || (tail.sawTurnEnded && incomplete)
+            samples[pathKey] = FileSample(
+                size: size,
+                mtime: mtime,
+                sampledAt: now,
+                sizeAtTurnEnded: tail.sawTurnEnded && !incomplete ? size : prev?.sizeAtTurnEnded
+            )
+            if openTurn || hot {
+                growingLabels.insert(label)
+                if !growthHints.contains(where: { $0.hasPrefix("\(label):") }) {
+                    growthHints.append(
+                        "\(label):subagent:age=\(Int(age))s:ended=\(tail.sawTurnEnded ? 1 : 0):kind=\(tail.lastLineKind)"
+                    )
+                }
+            }
+        }
+
+        // Open workspaces with hot side-channels but no (or only ended) transcript rows.
+        for (slug, reason) in sideHotBySlug {
             let label = PathSlug.resolveLabel(slug: slug, openLabels: openLabels)
             guard openLabels.contains(label) else { continue }
             growingLabels.insert(label)
             if !growthHints.contains(where: { $0.hasPrefix("\(label):") }) {
-                growthHints.append("\(label):tools:age=0s:gap=-1s:ended=0:kind=side")
+                growthHints.append("\(label):side(\(reason)):age=0s:gap=-1s:ended=0:kind=side")
             }
         }
 
@@ -267,8 +307,25 @@ final class TranscriptIndexer {
         return .idleUnknown
     }
 
-    /// Recent writes under `agent-tools` / `terminals` for this project slug folder.
-    private func hasRecentSideActivity(projectDir: URL, now: Date) -> Bool {
+    /// Human-readable side-channel hit, or nil when quiet.
+    private func sideActivityReason(projectDir: URL, now: Date) -> String? {
+        if let r = recentToolOrTerminalActivity(projectDir: projectDir, now: now) {
+            return r
+        }
+        if hasRunningTerminal(projectDir: projectDir, now: now) {
+            return "term-run"
+        }
+        if hasHotAgentStore(projectDir: projectDir, now: now) {
+            return "agent-store"
+        }
+        if hasParentlessActiveSession(projectDir: projectDir, now: now) {
+            return "parentless"
+        }
+        return nil
+    }
+
+    /// Recent writes under `agent-tools` / `terminals` (top-level files).
+    private func recentToolOrTerminalActivity(projectDir: URL, now: Date) -> String? {
         let fm = FileManager.default
         for name in ["agent-tools", "terminals"] {
             let dir = projectDir.appendingPathComponent(name, isDirectory: true)
@@ -287,11 +344,189 @@ final class TranscriptIndexer {
                 guard values?.isRegularFile == true else { continue }
                 let mtime = values?.contentModificationDate ?? .distantPast
                 if now.timeIntervalSince(mtime) <= MCConfig.sideActivityWindow {
-                    return true
+                    return name
+                }
+            }
+        }
+        return nil
+    }
+
+    /// Cursor terminal snapshot: header has `pid` but no `last_exit_code` while output is still fresh.
+    private func hasRunningTerminal(projectDir: URL, now: Date) -> Bool {
+        let dir = projectDir.appendingPathComponent("terminals", isDirectory: true)
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: dir.path, isDirectory: &isDir), isDir.boolValue else {
+            return false
+        }
+        guard let files = try? fm.contentsOfDirectory(
+            at: dir,
+            includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) else { return false }
+
+        for file in files {
+            guard file.pathExtension.lowercased() == "txt" else { continue }
+            let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .contentModificationDateKey])
+            guard values?.isRegularFile == true else { continue }
+            let mtime = values?.contentModificationDate ?? .distantPast
+            guard now.timeIntervalSince(mtime) <= MCConfig.terminalRunningWindow else { continue }
+            if terminalLooksRunning(file: file) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Parse the `---` header block. Running commands omit `last_exit_code`.
+    private func terminalLooksRunning(file: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: file) else { return false }
+        defer { try? handle.close() }
+        let data = handle.readData(ofLength: 512)
+        guard let text = String(data: data, encoding: .utf8) else { return false }
+        guard text.hasPrefix("---") else { return false }
+        let after = text.dropFirst(3)
+        guard let endRange = after.range(of: "\n---") else { return false }
+        let header = String(after[..<endRange.lowerBound])
+        var hasPid = false
+        var hasExit = false
+        for line in header.split(whereSeparator: \.isNewline) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("pid:") { hasPid = true }
+            if trimmed.hasPrefix("last_exit_code:") { hasExit = true }
+        }
+        return hasPid && !hasExit
+    }
+
+    /// AgentStores wal **size growth** for sessions that are still open (parentless / not turn_ended).
+    /// Never use `sync.lock` mtime — Cursor heartbeats it continuously after the chat ends.
+    private func hasHotAgentStore(projectDir: URL, now: Date) -> Bool {
+        let fm = FileManager.default
+        let transcriptsRoot = projectDir.appendingPathComponent("agent-transcripts", isDirectory: true)
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: transcriptsRoot.path, isDirectory: &isDir), isDir.boolValue else {
+            return false
+        }
+        guard let sessionDirs = try? fm.contentsOfDirectory(
+            at: transcriptsRoot,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        ) else { return false }
+
+        let storesRoot = MCConfig.agentStoresRoot
+        var anyGrowth = false
+        for sessionDir in sessionDirs {
+            let sessionID = sessionDir.lastPathComponent
+            let parentJSONL = sessionDir.appendingPathComponent("\(sessionID).jsonl", isDirectory: false)
+            if fm.fileExists(atPath: parentJSONL.path) {
+                let tail = TranscriptTailReader.inspect(url: parentJSONL)
+                // Stable ended parent → ignore store churn for this session.
+                if tail.sawTurnEnded && !tail.hasIncompleteTrailer {
+                    // Still refresh the sample baseline so a later reopen can detect growth.
+                    _ = noteAgentStoreWalSample(sessionID: sessionID, now: now, requireGrowth: false)
+                    continue
+                }
+            }
+
+            if noteAgentStoreWalSample(sessionID: sessionID, now: now, requireGrowth: true) {
+                anyGrowth = true
+            }
+        }
+        return anyGrowth
+    }
+
+    /// Sample `index.sqlite-wal` size. When `requireGrowth`, only returns true on a real size jump.
+    @discardableResult
+    private func noteAgentStoreWalSample(sessionID: String, now: Date, requireGrowth: Bool) -> Bool {
+        let wal = MCConfig.agentStoresRoot
+            .appendingPathComponent(sessionID, isDirectory: true)
+            .appendingPathComponent(".sync", isDirectory: true)
+            .appendingPathComponent("index.sqlite-wal")
+        let values = try? wal.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+        let size = Int64(values?.fileSize ?? 0)
+        let mtime = values?.contentModificationDate ?? .distantPast
+        let pathKey = "astore-wal:" + sessionID
+        let prev = samples[pathKey]
+        let grew = prev.map { size >= $0.size + MCConfig.agentStoreMinGrowthBytes } ?? false
+        let age = now.timeIntervalSince(mtime)
+        samples[pathKey] = FileSample(
+            size: size,
+            mtime: mtime,
+            sampledAt: now,
+            sizeAtTurnEnded: nil
+        )
+        guard requireGrowth else { return false }
+        return grew && age <= MCConfig.agentStoreActivityWindow
+    }
+
+    /// New Cursor agents often create `agent-transcripts/<uuid>/` (and subagents) before the
+    /// parent `<uuid>.jsonl` exists — treat recent parentless sessions as Busy.
+    private func hasParentlessActiveSession(projectDir: URL, now: Date) -> Bool {
+        let fm = FileManager.default
+        let transcriptsRoot = projectDir.appendingPathComponent("agent-transcripts", isDirectory: true)
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: transcriptsRoot.path, isDirectory: &isDir), isDir.boolValue else {
+            return false
+        }
+        guard let sessionDirs = try? fm.contentsOfDirectory(
+            at: transcriptsRoot,
+            includingPropertiesForKeys: [.contentModificationDateKey, .isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        ) else { return false }
+
+        for sessionDir in sessionDirs {
+            let parentJSONL = sessionDir.appendingPathComponent(
+                "\(sessionDir.lastPathComponent).jsonl",
+                isDirectory: false
+            )
+            if fm.fileExists(atPath: parentJSONL.path) { continue }
+
+            let dirMtime = (try? sessionDir.resourceValues(forKeys: [.contentModificationDateKey]))
+                .flatMap(\.contentModificationDate) ?? .distantPast
+            if now.timeIntervalSince(dirMtime) <= MCConfig.parentlessSessionWindow {
+                return true
+            }
+            // Any descendant write (subagents, etc.) within the soft window.
+            if let enumerator = fm.enumerator(
+                at: sessionDir,
+                includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey],
+                options: [.skipsHiddenFiles]
+            ) {
+                var checked = 0
+                for case let fileURL as URL in enumerator {
+                    checked += 1
+                    if checked > 40 { break }
+                    let values = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .contentModificationDateKey])
+                    guard values?.isRegularFile == true else { continue }
+                    let mtime = values?.contentModificationDate ?? .distantPast
+                    if now.timeIntervalSince(mtime) <= MCConfig.parentlessSessionWindow {
+                        return true
+                    }
                 }
             }
         }
         return false
+    }
+
+    /// Slugs for currently open labels (so side-channels work even with zero transcript files).
+    private func openProjectSlugs(root: URL, openLabels: Set<String>) -> Set<String> {
+        guard !openLabels.isEmpty else { return [] }
+        let fm = FileManager.default
+        guard let projectDirs = try? fm.contentsOfDirectory(
+            at: root,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        ) else { return [] }
+
+        var out: Set<String> = []
+        for projectDir in projectDirs {
+            let slug = projectDir.lastPathComponent
+            let label = PathSlug.resolveLabel(slug: slug, openLabels: openLabels)
+            if openLabels.contains(label) {
+                out.insert(slug)
+            }
+        }
+        return out
     }
 
     private func collectTranscriptFiles(root: URL) throws -> [URL] {
@@ -325,8 +560,49 @@ final class TranscriptIndexer {
                 ) else { continue }
 
                 for file in files {
-                    if file.path.contains("/subagents/") { continue }
+                    // Feed / session cards: parent jsonl only (subagents scanned separately).
                     guard file.pathExtension.lowercased() == "jsonl" else { continue }
+                    results.append(file)
+                }
+            }
+        }
+        return results
+    }
+
+    /// Subagent transcripts only — Busy side input, never shown in the activity feed.
+    private func collectSubagentTranscriptFiles(root: URL) -> [URL] {
+        var results: [URL] = []
+        let fm = FileManager.default
+        guard let projectDirs = try? fm.contentsOfDirectory(
+            at: root,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        ) else { return [] }
+
+        for projectDir in projectDirs {
+            let transcriptsRoot = projectDir.appendingPathComponent("agent-transcripts", isDirectory: true)
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: transcriptsRoot.path, isDirectory: &isDir), isDir.boolValue else {
+                continue
+            }
+            guard let sessionDirs = try? fm.contentsOfDirectory(
+                at: transcriptsRoot,
+                includingPropertiesForKeys: [.isDirectoryKey],
+                options: [.skipsHiddenFiles]
+            ) else { continue }
+
+            for sessionDir in sessionDirs {
+                let subRoot = sessionDir.appendingPathComponent("subagents", isDirectory: true)
+                var subIsDir: ObjCBool = false
+                guard fm.fileExists(atPath: subRoot.path, isDirectory: &subIsDir), subIsDir.boolValue else {
+                    continue
+                }
+                guard let subs = try? fm.contentsOfDirectory(
+                    at: subRoot,
+                    includingPropertiesForKeys: [.isRegularFileKey],
+                    options: [.skipsHiddenFiles]
+                ) else { continue }
+                for file in subs where file.pathExtension.lowercased() == "jsonl" {
                     results.append(file)
                 }
             }

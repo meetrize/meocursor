@@ -14,7 +14,16 @@ enum MCConfig {
     static let openTurnSoftWindow: TimeInterval = 180
     /// `agent-tools` / `terminals` writes within this window keep the project Busy
     /// (earlier than transcript flush; sustains Busy during long shell/tools).
-    static let sideActivityWindow: TimeInterval = 25
+    static let sideActivityWindow: TimeInterval = 45
+    /// Terminal header has `pid` but no `last_exit_code` (command still running) and
+    /// file mtime within this window → Busy even if other side dirs are quiet.
+    static let terminalRunningWindow: TimeInterval = 90
+    /// AgentStores wal **size growth** window (mtime alone is useless: `sync.lock` heartbeats forever).
+    static let agentStoreActivityWindow: TimeInterval = 12
+    /// Minimum wal byte growth between scans to count as AgentStore activity.
+    static let agentStoreMinGrowthBytes: Int64 = 4096
+    /// Parentless `agent-transcripts/<uuid>/` (no `<uuid>.jsonl` yet) stays Busy this long.
+    static let parentlessSessionWindow: TimeInterval = 180
     /// Sessions older than this are ignored for project Busy fusion (abandoned chats).
     static let activeTurnWindow: TimeInterval = 45 * 60
     static let feedLimit = 30
@@ -33,6 +42,15 @@ enum MCConfig {
     static var projectsRoot: URL {
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".cursor/projects")
+    }
+
+    /// Per-agent local stores (session UUID folders). Not under `projectsRoot`.
+    static var agentStoresRoot: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(
+                "Library/Application Support/Cursor/AgentStores/cursor_agent_stores",
+                isDirectory: true
+            )
     }
 
     /// Env keys we may read from extension-host. Never log other argv/env.
