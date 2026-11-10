@@ -198,7 +198,7 @@ enum Preferences {
         get {
             let v = defaults.string(forKey: Keys.relayBaseURL)?.trimmingCharacters(in: .whitespacesAndNewlines)
             if let v, !v.isEmpty { return v.trimmingCharacters(in: CharacterSet(charactersIn: "/")) }
-            return "http://127.0.0.1:8787"
+            return "http://117.72.44.160:8787"
         }
         set {
             let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)

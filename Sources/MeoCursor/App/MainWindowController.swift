@@ -130,6 +130,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             queue: .main
         ) { [weak self] note in
             let restart = (note.userInfo?["restart"] as? Bool) ?? false
+            let urlChanged = (note.userInfo?["urlChanged"] as? Bool) ?? false
+            if urlChanged {
+                self?.bridgeAgent?.clearCredentials()
+            }
             self?.syncBridgeWithPreferences(forceRestart: restart)
         }
     }
@@ -274,6 +278,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if remotePanel == nil {
             remotePanel = RemoteAccessPanelController(bridge: bridgeAgent)
         }
+        // Opening the panel should also kick a reconnect if remote is enabled.
+        if Preferences.remoteEnabled {
+            syncBridgeWithPreferences(forceRestart: bridgeAgent != nil)
+        }
         remotePanel?.attachBridge(bridgeAgent)
         remotePanel?.showWindow(nil)
         remotePanel?.window?.makeKeyAndOrderFront(nil)
@@ -281,6 +289,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func syncBridgeWithPreferences(forceRestart: Bool = false) {
+        debugLog(
+            "syncBridge enabled=\(Preferences.remoteEnabled) restart=\(forceRestart) url=\(Preferences.relayBaseURL) hasAgent=\(bridgeAgent != nil)"
+        )
         if Preferences.remoteEnabled {
             if bridgeAgent == nil {
                 let agent = BridgeAgent(viewModel: viewModel)

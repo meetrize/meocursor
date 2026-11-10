@@ -69,13 +69,13 @@ final class RemoteAccessPanelController: NSWindowController {
         enableCheck.action = #selector(toggleEnable)
         stack.addArrangedSubview(enableCheck)
 
-        let urlCaption = NSTextField(labelWithString: "Mac 本机 Relay（一般不用改）")
+        let urlCaption = NSTextField(labelWithString: "Relay 地址（公网或本机，须与手机一致）")
         urlCaption.font = Theme.monoFont(size: 11)
         urlCaption.textColor = Theme.secondaryText
         stack.addArrangedSubview(urlCaption)
 
         urlField.font = Theme.bodyFont(size: 13)
-        urlField.placeholderString = "http://127.0.0.1:8787"
+        urlField.placeholderString = "http://117.72.44.160:8787"
         stack.addArrangedSubview(urlField)
         urlField.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
 
@@ -111,9 +111,8 @@ final class RemoteAccessPanelController: NSWindowController {
         row.addArrangedSubview(saveButton)
         stack.addArrangedSubview(row)
 
-        let lan = Self.guessLANAddress() ?? "<本机局域网IP>"
         hintLabel.stringValue = """
-        正确步骤：①勾选启用 → 等状态「在线」→ ②生成配对码 → ③手机 Relay 填 http://\(lan):8787 → 输入配对码。
+        正确步骤：① Relay 填 http://117.72.44.160:8787 并勾选启用 → 等状态「在线」→ ②生成配对码 → ③手机填同一地址并输入配对码。
         「保存地址并重连」仅在改了上面 URL 时才需要点；生成配对码后不要再点它。
         """
         hintLabel.font = Theme.monoFont(size: 10)
@@ -147,10 +146,9 @@ final class RemoteAccessPanelController: NSWindowController {
     }
 
     private func showPairCode(_ code: String, ttl: Int) {
-        let lan = Self.guessLANAddress() ?? "<本机局域网IP>"
         codeLabel.stringValue = """
         配对码：\(code)（\(ttl) 秒内有效，已复制到剪贴板）
-        手机 Relay：http://\(lan):8787
+        手机 Relay：http://117.72.44.160:8787
         注意：每点一次「生成」会作废旧码；请用最新这一串
         """
         NSPasteboard.general.clearContents()
@@ -178,19 +176,26 @@ final class RemoteAccessPanelController: NSWindowController {
     @objc private func saveTapped() {
         let newURL = urlField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard !newURL.isEmpty else {
+            statusLabel.stringValue = "状态：请先填写 Relay 地址"
+            return
+        }
         let urlChanged = newURL != lastSavedURL
         Preferences.relayBaseURL = newURL
-        Preferences.remoteEnabled = enableCheck.state == .on
+        // Saving always means user wants a live connection.
+        Preferences.remoteEnabled = true
+        enableCheck.state = .on
         lastSavedURL = Preferences.relayBaseURL
-        // Only force reconnect when the Relay URL actually changed.
+        statusLabel.stringValue = urlChanged
+            ? "状态：正在按新地址重连…"
+            : "状态：正在重新连接…"
+        codeLabel.stringValue = "配对码：—（连上后再点「生成配对码」）"
+        // Always force restart so offline / stuck-connecting can recover.
         NotificationCenter.default.post(
             name: .meoRemotePrefsChanged,
             object: nil,
-            userInfo: ["restart": urlChanged]
+            userInfo: ["restart": true, "urlChanged": urlChanged]
         )
-        if urlChanged {
-            statusLabel.stringValue = "状态：正在按新地址重连…"
-        }
     }
 
     @objc private func pairTapped() {

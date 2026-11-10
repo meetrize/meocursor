@@ -13,8 +13,11 @@ final class BridgeAgent: NSObject, URLSessionWebSocketDelegate {
     private let viewModel: PortalViewModel
     private let sleepAssertion = SleepAssertion()
     private let ioQueue = DispatchQueue(label: "com.meetrice.meocursor.bridge", qos: .utility)
+    /// HTTP register/pair must NOT run/wait on `ioQueue` (avoids URLSession delegate deadlocks).
+    private let httpQueue = DispatchQueue(label: "com.meetrice.meocursor.bridge.http", qos: .utility)
 
     private var session: URLSession!
+    private var httpSession: URLSession!
     private var task: URLSessionWebSocketTask?
     private var status: Status = .disabled
     private var wantsRunning = false
@@ -42,21 +45,62 @@ final class BridgeAgent: NSObject, URLSessionWebSocketDelegate {
     init(viewModel: PortalViewModel) {
         self.viewModel = viewModel
         super.init()
-        let config = URLSessionConfiguration.default
-        config.waitsForConnectivity = true
-        session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
+        let wsConfig = URLSessionConfiguration.ephemeral
+        // Don't hang forever behind system/Clash proxy when Relay is a public IP.
+        wsConfig.waitsForConnectivity = false
+        wsConfig.timeoutIntervalForRequest = 20
+        wsConfig.timeoutIntervalForResource = 30
+        wsConfig.connectionProxyDictionary = [:]
+        session = URLSession(configuration: wsConfig, delegate: self, delegateQueue: nil)
+
+        let httpConfig = URLSessionConfiguration.ephemeral
+        httpConfig.waitsForConnectivity = false
+        httpConfig.timeoutIntervalForRequest = 20
+        httpConfig.timeoutIntervalForResource = 30
+        httpConfig.connectionProxyDictionary = [:]
+        httpSession = URLSession(configuration: httpConfig)
+        bridgeLog("init relay=\(Preferences.relayBaseURL) enabled=\(Preferences.remoteEnabled)")
+    }
+
+    private func bridgeLog(_ message: String) {
+        let line = "[MeoCursor][bridge] \(message)"
+        NSLog("%@", line)
+        let url = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Logs/MeoCursor-bridge.log")
+        let stamped = "\(ISO8601DateFormatter().string(from: Date())) \(message)\n"
+        guard let data = stamped.data(using: .utf8) else { return }
+        if FileManager.default.fileExists(atPath: url.path),
+           let handle = try? FileHandle(forWritingTo: url) {
+            defer { try? handle.close() }
+            try? handle.seekToEnd()
+            try? handle.write(contentsOf: data)
+        } else {
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
+    /// Drop agent identity so next connect re-registers on the current Relay.
+    func clearCredentials() {
+        ioQueue.async { [weak self] in
+            BridgeKeychain.delete(account: "agentToken")
+            self?.agentId = nil
+            self?.lastSnapshotJSON = nil
+            self?.authSentForGeneration = 0
+        }
     }
 
     /// Start if not already wanting a connection. Safe to call repeatedly.
     func start() {
         ioQueue.async { [weak self] in
             guard let self else { return }
+            self.bridgeLog("start status=\(self.status) wants=\(self.wantsRunning) url=\(Preferences.relayBaseURL)")
             if self.wantsRunning {
                 if case .online = self.status { return }
-                if case .connecting = self.status { return }
-                if case .registering = self.status { return }
-                // Was wanting but offline — kick reconnect once.
-                self.connectWS()
+                // Connecting/registering/offline: kick a fresh attempt instead of no-op.
+                self.reconnectAttempt = 0
+                self.cancelReconnect()
+                self.publishStatus(.connecting)
+                self.ensureCredentialsAndConnect()
                 return
             }
             self.wantsRunning = true
@@ -65,13 +109,20 @@ final class BridgeAgent: NSObject, URLSessionWebSocketDelegate {
         }
     }
 
-    /// Force a single clean reconnect (e.g. Relay URL changed).
+    /// Force a single clean reconnect (e.g. Relay URL changed / Save tapped).
     func restart() {
         ioQueue.async { [weak self] in
             guard let self else { return }
+            self.bridgeLog("restart url=\(Preferences.relayBaseURL)")
             self.wantsRunning = true
             self.reconnectAttempt = 0
             self.cancelReconnect()
+            self.connectionGeneration += 1
+            self.stopPing()
+            let old = self.task
+            self.task = nil
+            old?.cancel(with: .goingAway, reason: nil)
+            self.authSentForGeneration = 0
             self.publishStatus(.connecting)
             self.ensureCredentialsAndConnect()
         }
@@ -93,10 +144,11 @@ final class BridgeAgent: NSObject, URLSessionWebSocketDelegate {
     }
 
     func refreshPairCode(completion: ((Result<(String, Int), Error>) -> Void)? = nil) {
-        ioQueue.async { [weak self] in
+        httpQueue.async { [weak self] in
             guard let self else { return }
             do {
                 if BridgeKeychain.load(account: "agentToken") == nil || self.agentId == nil {
+                    self.bridgeLog("pair: need register first")
                     try self.registerAgent()
                 }
                 let token = try self.requireAgentToken()
@@ -107,6 +159,7 @@ final class BridgeAgent: NSObject, URLSessionWebSocketDelegate {
                 var req = URLRequest(url: url)
                 req.httpMethod = "POST"
                 req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+                self.bridgeLog("pair/start \(base)")
                 let (data, resp) = try self.syncRequest(req)
                 guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
                     let body = String(data: data, encoding: .utf8) ?? ""
@@ -116,11 +169,13 @@ final class BridgeAgent: NSObject, URLSessionWebSocketDelegate {
                 guard let code = obj?["code"] as? String else { throw BridgeError.http("no code") }
                 let ttl = obj?["expiresInSec"] as? Int ?? 300
                 self.lastPairCode = code
+                self.bridgeLog("pair code ok ttl=\(ttl)")
                 DispatchQueue.main.async {
                     self.onPairCode?(code, ttl)
                     completion?(.success((code, ttl)))
                 }
             } catch {
+                self.bridgeLog("pair failed: \(error.localizedDescription)")
                 DispatchQueue.main.async { completion?(.failure(error)) }
             }
         }
@@ -142,16 +197,29 @@ final class BridgeAgent: NSObject, URLSessionWebSocketDelegate {
     // MARK: - Connect
 
     private func ensureCredentialsAndConnect() {
-        do {
-            if BridgeKeychain.load(account: "agentToken") == nil || agentId == nil {
-                publishStatus(.registering)
-                try registerAgent()
+        // Hop off ioQueue before any blocking HTTP.
+        httpQueue.async { [weak self] in
+            guard let self else { return }
+            do {
+                let needsRegister = BridgeKeychain.load(account: "agentToken") == nil || self.agentId == nil
+                if needsRegister {
+                    self.ioQueue.async { self.publishStatus(.registering) }
+                    self.bridgeLog("registering at \(Preferences.relayBaseURL)")
+                    try self.registerAgent()
+                    self.bridgeLog("registered agentId=\(self.agentId ?? "?")")
+                } else {
+                    self.bridgeLog("reuse agentId=\(self.agentId ?? "?")")
+                }
+                self.ioQueue.async { self.connectWS() }
+            } catch {
+                let msg = error.localizedDescription
+                self.bridgeLog("register/connect failed: \(msg)")
+                self.ioQueue.async {
+                    self.lastError = msg
+                    self.publishStatus(.offline(msg))
+                    self.scheduleReconnect()
+                }
             }
-            connectWS()
-        } catch {
-            lastError = error.localizedDescription
-            publishStatus(.offline(error.localizedDescription))
-            scheduleReconnect()
         }
     }
 
@@ -167,7 +235,8 @@ final class BridgeAgent: NSObject, URLSessionWebSocketDelegate {
         req.httpBody = try JSONSerialization.data(withJSONObject: ["name": name])
         let (data, resp) = try syncRequest(req)
         guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw BridgeError.http("register failed")
+            let body = String(data: data, encoding: .utf8) ?? ""
+            throw BridgeError.http("register failed (\( (resp as? HTTPURLResponse)?.statusCode ?? -1 )) \(body)")
         }
         let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         guard let id = obj?["agentId"] as? String, let token = obj?["agentToken"] as? String else {
@@ -198,6 +267,7 @@ final class BridgeAgent: NSObject, URLSessionWebSocketDelegate {
             publishStatus(.offline("bad relay URL"))
             return
         }
+        bridgeLog("ws connecting \(url.absoluteString)")
         publishStatus(.connecting)
         let t = session.webSocketTask(with: url)
         task = t
@@ -253,6 +323,7 @@ final class BridgeAgent: NSObject, URLSessionWebSocketDelegate {
         case BridgeMessageType.authOk:
             guard generation == connectionGeneration else { return }
             reconnectAttempt = 0
+            bridgeLog("auth.ok — online")
             publishStatus(.online)
             startPing()
             updateSleepAssertion()
@@ -402,13 +473,15 @@ final class BridgeAgent: NSObject, URLSessionWebSocketDelegate {
     private func syncRequest(_ req: URLRequest) throws -> (Data, URLResponse) {
         let box = DispatchSemaphore(value: 0)
         var result: Result<(Data, URLResponse), Error>!
-        session.dataTask(with: req) { data, resp, err in
+        httpSession.dataTask(with: req) { data, resp, err in
             if let err { result = .failure(err) }
             else if let data, let resp { result = .success((data, resp)) }
             else { result = .failure(BridgeError.http("empty response")) }
             box.signal()
         }.resume()
-        box.wait()
+        if box.wait(timeout: .now() + 25) == .timedOut {
+            throw BridgeError.http("request timeout (\(req.url?.absoluteString ?? "?"))")
+        }
         return try result.get()
     }
 
