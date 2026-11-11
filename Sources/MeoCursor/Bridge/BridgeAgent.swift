@@ -333,6 +333,12 @@ final class BridgeAgent: NSObject, URLSessionWebSocketDelegate {
             handlePromptCommand(env)
         case BridgeMessageType.commandProjectOpen:
             handleOpenCommand(env)
+        case BridgeMessageType.commandFsList,
+             BridgeMessageType.commandFsRead,
+             BridgeMessageType.commandGitStatus,
+             BridgeMessageType.commandGitDiff,
+             BridgeMessageType.commandGitCommit:
+            handleDataCommand(env)
         case BridgeMessageType.pong, BridgeMessageType.deviceJoined:
             break
         case BridgeMessageType.error:
@@ -370,6 +376,34 @@ final class BridgeAgent: NSObject, URLSessionWebSocketDelegate {
         }
     }
 
+    private func handleDataCommand(_ env: BridgeEnvelope) {
+        let commandId = env.id ?? env.payloadString("commandId") ?? UUID().uuidString
+        let type = env.type
+        let payload = env.payloadDict()
+        commandSerial.async {
+            let outcome: BridgeCommandOutcome = DispatchQueue.main.sync {
+                switch type {
+                case BridgeMessageType.commandFsList:
+                    return BridgeCommandHandler.handleFSList(payload: payload, viewModel: self.viewModel)
+                case BridgeMessageType.commandFsRead:
+                    return BridgeCommandHandler.handleFSRead(payload: payload, viewModel: self.viewModel)
+                case BridgeMessageType.commandGitStatus:
+                    return BridgeCommandHandler.handleGitStatus(payload: payload, viewModel: self.viewModel)
+                case BridgeMessageType.commandGitDiff:
+                    return BridgeCommandHandler.handleGitDiff(payload: payload, viewModel: self.viewModel)
+                case BridgeMessageType.commandGitCommit:
+                    return BridgeCommandHandler.handleGitCommit(payload: payload, viewModel: self.viewModel)
+                default:
+                    return .fail("failed", "unknown command \(type)")
+                }
+            }
+            self.ioQueue.async {
+                self.bridgeLog("cmd \(type) → \(outcome.status) \(outcome.code ?? "")")
+                self.sendCommandResult(commandId: commandId, outcome: outcome)
+            }
+        }
+    }
+
     private func sendCommandResult(commandId: String, outcome: BridgeCommandOutcome) {
         var payload: [String: Any] = [
             "commandId": commandId,
@@ -377,6 +411,7 @@ final class BridgeAgent: NSObject, URLSessionWebSocketDelegate {
         ]
         if let c = outcome.code { payload["code"] = c }
         if let m = outcome.message { payload["message"] = m }
+        if let data = outcome.data { payload["data"] = data }
         sendEnvelope(BridgeEnvelope(type: BridgeMessageType.commandResult, payload: payload, id: commandId))
     }
 

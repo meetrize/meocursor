@@ -7,6 +7,9 @@ final class RemoteAccessPanelController: NSWindowController {
     private let enableCheck = NSButton(checkboxWithTitle: "启用远程访问", target: nil, action: nil)
     private let sleepCheck = NSButton(checkboxWithTitle: "连接后防止 Mac 睡眠（caffeinate）", target: nil, action: nil)
     private let bodyCheck = NSButton(checkboxWithTitle: "同步会话提示词 / 回答摘要", target: nil, action: nil)
+    private let fsCheck = NSButton(checkboxWithTitle: "允许手机浏览项目文件", target: nil, action: nil)
+    private let gitStatusCheck = NSButton(checkboxWithTitle: "允许手机查看 Git 变更", target: nil, action: nil)
+    private let gitCommitCheck = NSButton(checkboxWithTitle: "允许手机远程提交（默认关，有风险）", target: nil, action: nil)
     private let urlField = NSTextField(string: "")
     private let statusLabel = NSTextField(labelWithString: "")
     private let codeLabel = NSTextField(labelWithString: "")
@@ -16,7 +19,7 @@ final class RemoteAccessPanelController: NSWindowController {
     private var lastSavedURL: String = Preferences.relayBaseURL
 
     convenience init(bridge: BridgeAgent?) {
-        let rect = NSRect(x: 0, y: 0, width: 480, height: 380)
+        let rect = NSRect(x: 0, y: 0, width: 480, height: 460)
         let window = NSWindow(
             contentRect: rect,
             styleMask: [.titled, .closable],
@@ -87,6 +90,18 @@ final class RemoteAccessPanelController: NSWindowController {
         bodyCheck.action = #selector(toggleBody)
         stack.addArrangedSubview(bodyCheck)
 
+        fsCheck.target = self
+        fsCheck.action = #selector(toggleFS)
+        stack.addArrangedSubview(fsCheck)
+
+        gitStatusCheck.target = self
+        gitStatusCheck.action = #selector(toggleGitStatus)
+        stack.addArrangedSubview(gitStatusCheck)
+
+        gitCommitCheck.target = self
+        gitCommitCheck.action = #selector(toggleGitCommit)
+        stack.addArrangedSubview(gitCommitCheck)
+
         statusLabel.font = Theme.monoFont(size: 12)
         statusLabel.textColor = Theme.secondaryText
         statusLabel.maximumNumberOfLines = 3
@@ -126,6 +141,9 @@ final class RemoteAccessPanelController: NSWindowController {
         enableCheck.state = Preferences.remoteEnabled ? .on : .off
         sleepCheck.state = Preferences.remotePreventSleep ? .on : .off
         bodyCheck.state = Preferences.remoteSyncTranscriptBody ? .on : .off
+        fsCheck.state = Preferences.remoteAllowFSBrowse ? .on : .off
+        gitStatusCheck.state = Preferences.remoteAllowGitStatus ? .on : .off
+        gitCommitCheck.state = Preferences.remoteAllowGitCommit ? .on : .off
         urlField.stringValue = Preferences.relayBaseURL
         lastSavedURL = Preferences.relayBaseURL
     }
@@ -171,6 +189,18 @@ final class RemoteAccessPanelController: NSWindowController {
 
     @objc private func toggleBody() {
         Preferences.remoteSyncTranscriptBody = bodyCheck.state == .on
+    }
+
+    @objc private func toggleFS() {
+        Preferences.remoteAllowFSBrowse = fsCheck.state == .on
+    }
+
+    @objc private func toggleGitStatus() {
+        Preferences.remoteAllowGitStatus = gitStatusCheck.state == .on
+    }
+
+    @objc private func toggleGitCommit() {
+        Preferences.remoteAllowGitCommit = gitCommitCheck.state == .on
     }
 
     @objc private func saveTapped() {

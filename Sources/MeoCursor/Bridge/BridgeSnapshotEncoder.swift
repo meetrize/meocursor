@@ -19,11 +19,14 @@ enum BridgeSnapshotEncoder {
             if let t = p.lastActivityAt {
                 row["lastActivityAt"] = Int(t.timeIntervalSince1970)
             }
+            if case .success(let url) = ProjectPathResolver.resolveRoot(projectId: p.id, snapshot: snap) {
+                row["path"] = url.path
+            }
             return row
         }
 
         let historical: [[String: Any]] = snap.historicalProjects.map { h in
-            ["id": h.id, "label": h.label]
+            ["id": h.id, "label": h.label, "path": h.path]
         }
 
         let feed: [[String: Any]] = snap.feed.map { s in

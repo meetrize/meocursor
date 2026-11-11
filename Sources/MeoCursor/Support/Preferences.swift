@@ -233,6 +233,39 @@ enum Preferences {
         set { defaults.set(newValue, forKey: Keys.remotePreventSleep) }
     }
 
+    /// Allow remote file list/read. Default on.
+    static var remoteAllowFSBrowse: Bool {
+        get {
+            if defaults.object(forKey: Keys.remoteAllowFSBrowse) == nil { return true }
+            return defaults.bool(forKey: Keys.remoteAllowFSBrowse)
+        }
+        set { defaults.set(newValue, forKey: Keys.remoteAllowFSBrowse) }
+    }
+
+    /// Allow remote git status/diff. Default on.
+    static var remoteAllowGitStatus: Bool {
+        get {
+            if defaults.object(forKey: Keys.remoteAllowGitStatus) == nil { return true }
+            return defaults.bool(forKey: Keys.remoteAllowGitStatus)
+        }
+        set { defaults.set(newValue, forKey: Keys.remoteAllowGitStatus) }
+    }
+
+    /// Allow remote git commit (Cursor SCM / local). Default OFF.
+    static var remoteAllowGitCommit: Bool {
+        get { defaults.bool(forKey: Keys.remoteAllowGitCommit) }
+        set { defaults.set(newValue, forKey: Keys.remoteAllowGitCommit) }
+    }
+
+    /// Max bytes for remote file preview.
+    static var remoteFSMaxFileBytes: Int {
+        get {
+            let v = defaults.integer(forKey: Keys.remoteFSMaxFileBytes)
+            return v > 0 ? min(v, 1_048_576) : 262_144
+        }
+        set { defaults.set(min(max(newValue, 16_384), 1_048_576), forKey: Keys.remoteFSMaxFileBytes) }
+    }
+
     private enum Keys {
         static let showClosed = "meocursor.showClosedProjectSessions"
         static let projectsRatio = "meocursor.projectsColumnRatio"
@@ -254,5 +287,9 @@ enum Preferences {
         static let remoteSyncBody = "meocursor.remoteSyncTranscriptBody"
         static let remoteMaxPreview = "meocursor.remoteMaxPreviewChars"
         static let remotePreventSleep = "meocursor.remotePreventSleep"
+        static let remoteAllowFSBrowse = "meocursor.remoteAllowFSBrowse"
+        static let remoteAllowGitStatus = "meocursor.remoteAllowGitStatus"
+        static let remoteAllowGitCommit = "meocursor.remoteAllowGitCommit"
+        static let remoteFSMaxFileBytes = "meocursor.remoteFSMaxFileBytes"
     }
 }

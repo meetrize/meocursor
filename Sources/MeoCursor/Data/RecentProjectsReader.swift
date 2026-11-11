@@ -45,6 +45,11 @@ enum RecentProjectsReader {
         return result
     }
 
+    /// All recent folder paths from Cursor history (may include currently open workspaces).
+    static func allRecentFolderPaths() -> [String] {
+        readRecentFolderPaths()
+    }
+
     // MARK: - SQLite
 
     private static func readRecentFolderPaths() -> [String] {
