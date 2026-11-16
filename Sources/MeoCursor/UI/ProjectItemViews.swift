@@ -71,14 +71,16 @@ final class ProjectListItemView: ProjectClickableView {
 
     func apply(_ project: CursorProject, selected: Bool, compact: Bool, strip: Bool = false) {
         self.compact = compact || strip
-        nameLabel.stringValue = project.label
+        let title = Preferences.projectDisplayTitle(label: project.label, projectId: project.id)
+        nameLabel.stringValue = title
         nameLabel.font = Theme.titleFont(size: strip ? 11 : (compact ? 13 : 15))
         statusLabel.stringValue = project.activity.shortLabel
         statusLabel.textColor = Theme.activityColor(project.activity)
         statusLabel.isHidden = strip
         metaLabel.isHidden = compact || strip
         metaLabel.stringValue = metaLine(project)
-        toolTip = "点击切换到 Cursor 窗口「\(project.label)」"
+        let noteTip = Preferences.projectNote(for: project.id).map { "\n备注：\($0)" } ?? ""
+        toolTip = "点击切换到 Cursor 窗口「\(project.label)」\(noteTip)\n右键可编辑备注"
 
         statusMark.apply(activity: project.activity)
 
@@ -171,11 +173,12 @@ final class ProjectCardItemView: ProjectClickableView {
 
     func apply(_ project: CursorProject, selected: Bool) {
         glyph.stringValue = ProjectNameGlyph.abbreviation(project.label)
-        nameLabel.stringValue = project.label
+        nameLabel.stringValue = Preferences.projectDisplayTitle(label: project.label, projectId: project.id)
         statusLabel.stringValue = project.activity.shortLabel
         statusLabel.textColor = Theme.activityColor(project.activity)
         metaLabel.stringValue = metaLine(project)
-        toolTip = "点击切换到 Cursor 窗口「\(project.label)」"
+        let noteTip = Preferences.projectNote(for: project.id).map { "\n备注：\($0)" } ?? ""
+        toolTip = "点击切换到 Cursor 窗口「\(project.label)」\(noteTip)\n右键可编辑备注"
 
         let color = Theme.activityColor(project.activity)
         glyphBox.layer?.backgroundColor = color.withAlphaComponent(0.12).cgColor
@@ -259,11 +262,12 @@ final class ProjectIconItemView: ProjectClickableView {
     func apply(_ project: CursorProject, selected: Bool, tileSize: CGFloat, hideName: Bool = false) {
         glyph.stringValue = ProjectNameGlyph.abbreviation(project.label)
         glyph.font = Theme.kpiFont(size: max(hideName ? 14 : 16, tileSize * (hideName ? 0.34 : 0.28)))
-        nameLabel.stringValue = project.label
+        nameLabel.stringValue = Preferences.projectDisplayTitle(label: project.label, projectId: project.id)
         nameLabel.isHidden = hideName
         tileBottomToName.isActive = !hideName
         tileBottomToSelf.isActive = hideName
-        toolTip = "\(project.label) · \(project.activity.shortLabel)\n点击切换到 Cursor"
+        let noteTip = Preferences.projectNote(for: project.id).map { " · \($0)" } ?? ""
+        toolTip = "\(project.label)\(noteTip) · \(project.activity.shortLabel)\n点击切换到 Cursor\n右键可编辑备注"
 
         let color = Theme.activityColor(project.activity)
         glyph.textColor = color
@@ -328,9 +332,10 @@ final class HistoricalProjectItemView: ProjectClickableView {
     required init?(coder: NSCoder) { fatalError() }
 
     func apply(_ project: HistoricalProject) {
-        nameLabel.stringValue = project.label
+        nameLabel.stringValue = Preferences.projectDisplayTitle(label: project.label, projectId: project.id)
         pathLabel.stringValue = abbreviatePath(project.path)
-        toolTip = "在 Cursor 中重新打开\n\(project.path)"
+        let noteTip = Preferences.projectNote(for: project.id).map { "\n备注：\($0)" } ?? ""
+        toolTip = "在 Cursor 中重新打开\n\(project.path)\(noteTip)\n右键可编辑备注"
     }
 
     private func abbreviatePath(_ path: String) -> String {

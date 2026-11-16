@@ -71,7 +71,8 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             menu.addItem(empty)
         } else {
             for project in sorted {
-                let title = "\(project.label)  ·  \(project.activity.shortLabel)"
+                let name = Preferences.projectDisplayTitle(label: project.label, projectId: project.id)
+                let title = "\(name)  ·  \(project.activity.shortLabel)"
                 let item = NSMenuItem(
                     title: title,
                     action: #selector(projectChosen(_:)),

@@ -70,6 +70,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 }
             }
         }
+        root.projects.onProjectNoteChanged = { [weak self] in
+            guard let self else { return }
+            self.bridgeAgent?.publishSnapshot(self.viewModel.snapshot)
+            self.statusBar?.apply(self.viewModel.snapshot)
+        }
         root.activity.onReveal = { [weak self] session in
             self?.viewModel.revealInFinder(session)
         }

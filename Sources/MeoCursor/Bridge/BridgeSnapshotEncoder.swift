@@ -22,11 +22,22 @@ enum BridgeSnapshotEncoder {
             if case .success(let url) = ProjectPathResolver.resolveRoot(projectId: p.id, snapshot: snap) {
                 row["path"] = url.path
             }
+            if let note = Preferences.projectNote(for: p.id) {
+                row["note"] = note
+            }
             return row
         }
 
         let historical: [[String: Any]] = snap.historicalProjects.map { h in
-            ["id": h.id, "label": h.label, "path": h.path]
+            var row: [String: Any] = [
+                "id": h.id,
+                "label": h.label,
+                "path": h.path,
+            ]
+            if let note = Preferences.projectNote(for: h.id) {
+                row["note"] = note
+            }
+            return row
         }
 
         let feed: [[String: Any]] = snap.feed.map { s in

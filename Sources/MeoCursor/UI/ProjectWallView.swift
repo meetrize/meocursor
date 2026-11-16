@@ -5,6 +5,8 @@ import AppKit
 final class ProjectWallView: NSView {
     var onSelectProject: ((String) -> Void)?
     var onOpenHistoricalProject: ((HistoricalProject) -> Void)?
+    /// Fired after a note is saved/cleared so Bridge can republish snapshot.
+    var onProjectNoteChanged: (() -> Void)?
 
     private static let compactChromeWidth: CGFloat = 340
     /// Switch segmented tabs to a single layout popup (~100–180pt).
@@ -396,6 +398,7 @@ final class ProjectWallView: NSView {
                 view.onClick = { [weak self] in
                     self?.onOpenHistoricalProject?(captured)
                 }
+                view.menu = makeNoteMenu(projectId: project.id, label: project.label)
                 view.apply(project)
                 document.addSubview(view)
                 historicalViews[project.id] = view
@@ -446,7 +449,89 @@ final class ProjectWallView: NSView {
         } else if let icon = view as? ProjectIconItemView {
             icon.onClick = click
         }
+        view.menu = makeNoteMenu(projectId: project.id, label: project.label)
         applyContent(view, project: project)
+    }
+
+    private func makeNoteMenu(projectId: String, label: String) -> NSMenu {
+        let menu = NSMenu(title: "项目")
+        let hasNote = Preferences.projectNote(for: projectId) != nil
+        let item = NSMenuItem(
+            title: hasNote ? "编辑备注…" : "添加备注…",
+            action: #selector(editNoteFromMenu(_:)),
+            keyEquivalent: ""
+        )
+        item.target = self
+        item.representedObject = ["id": projectId, "label": label]
+        menu.addItem(item)
+        if hasNote {
+            let clear = NSMenuItem(
+                title: "清除备注",
+                action: #selector(clearNoteFromMenu(_:)),
+                keyEquivalent: ""
+            )
+            clear.target = self
+            clear.representedObject = projectId
+            menu.addItem(clear)
+        }
+        return menu
+    }
+
+    @objc private func editNoteFromMenu(_ sender: NSMenuItem) {
+        guard let info = sender.representedObject as? [String: String],
+              let id = info["id"],
+              let label = info["label"] else { return }
+        presentNoteEditor(projectId: id, label: label)
+    }
+
+    @objc private func clearNoteFromMenu(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        Preferences.setProjectNote(nil, for: id)
+        refreshItemContent()
+        // Refresh menus so titles flip between 添加/编辑
+        for project in rows {
+            itemViews[project.id]?.menu = makeNoteMenu(projectId: project.id, label: project.label)
+        }
+        for project in historicalRows {
+            historicalViews[project.id]?.menu = makeNoteMenu(projectId: project.id, label: project.label)
+        }
+        onProjectNoteChanged?()
+    }
+
+    private func presentNoteEditor(projectId: String, label: String) {
+        let alert = NSAlert()
+        alert.messageText = "项目备注"
+        alert.informativeText = label
+        alert.addButton(withTitle: "保存")
+        alert.addButton(withTitle: "取消")
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+        field.stringValue = Preferences.projectNote(for: projectId) ?? ""
+        field.placeholderString = "例如：客户 A / 主站（留空清除）"
+        alert.accessoryView = field
+        guard let window = self.window else {
+            let code = alert.runModal()
+            if code == .alertFirstButtonReturn {
+                Preferences.setProjectNote(field.stringValue, for: projectId)
+                refreshItemContent()
+                itemViews[projectId]?.menu = makeNoteMenu(projectId: projectId, label: label)
+                historicalViews[projectId]?.menu = makeNoteMenu(projectId: projectId, label: label)
+                onProjectNoteChanged?()
+            }
+            return
+        }
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard let self else { return }
+            guard response == .alertFirstButtonReturn else { return }
+            Preferences.setProjectNote(field.stringValue, for: projectId)
+            self.refreshItemContent()
+            self.itemViews[projectId]?.menu = self.makeNoteMenu(projectId: projectId, label: label)
+            self.historicalViews[projectId]?.menu = self.makeNoteMenu(projectId: projectId, label: label)
+            self.onProjectNoteChanged?()
+        }
+        // Focus field after sheet presents
+        DispatchQueue.main.async {
+            window.makeFirstResponder(field)
+        }
     }
 
     /// Border highlight on the mouse-down path — before ViewModel / AX / scan.

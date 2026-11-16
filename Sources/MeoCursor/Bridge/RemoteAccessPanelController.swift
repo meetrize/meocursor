@@ -294,4 +294,5 @@ final class RemoteAccessPanelController: NSWindowController {
 
 extension Notification.Name {
     static let meoRemotePrefsChanged = Notification.Name("meocursor.remotePrefsChanged")
+    static let meoProjectNotesChanged = Notification.Name("meocursor.projectNotesChanged")
 }

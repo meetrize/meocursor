@@ -266,6 +266,41 @@ enum Preferences {
         set { defaults.set(min(max(newValue, 16_384), 1_048_576), forKey: Keys.remoteFSMaxFileBytes) }
     }
 
+    /// Local project notes keyed by project id (open label or historical path).
+    static func projectNote(for projectId: String) -> String? {
+        let id = projectId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !id.isEmpty else { return nil }
+        let map = defaults.dictionary(forKey: Keys.projectNotes) as? [String: String] ?? [:]
+        let note = map[id]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return note.isEmpty ? nil : note
+    }
+
+    static func setProjectNote(_ note: String?, for projectId: String) {
+        let id = projectId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !id.isEmpty else { return }
+        var map = defaults.dictionary(forKey: Keys.projectNotes) as? [String: String] ?? [:]
+        let trimmed = note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if trimmed.isEmpty {
+            map.removeValue(forKey: id)
+        } else {
+            map[id] = trimmed
+        }
+        if map.isEmpty {
+            defaults.removeObject(forKey: Keys.projectNotes)
+        } else {
+            defaults.set(map, forKey: Keys.projectNotes)
+        }
+        NotificationCenter.default.post(name: .meoProjectNotesChanged, object: id)
+    }
+
+    /// Display title: `label · note` when a note exists.
+    static func projectDisplayTitle(label: String, projectId: String) -> String {
+        if let note = projectNote(for: projectId) {
+            return "\(label) · \(note)"
+        }
+        return label
+    }
+
     private enum Keys {
         static let showClosed = "meocursor.showClosedProjectSessions"
         static let projectsRatio = "meocursor.projectsColumnRatio"
@@ -291,5 +326,6 @@ enum Preferences {
         static let remoteAllowGitStatus = "meocursor.remoteAllowGitStatus"
         static let remoteAllowGitCommit = "meocursor.remoteAllowGitCommit"
         static let remoteFSMaxFileBytes = "meocursor.remoteFSMaxFileBytes"
+        static let projectNotes = "meocursor.projectNotes"
     }
 }
