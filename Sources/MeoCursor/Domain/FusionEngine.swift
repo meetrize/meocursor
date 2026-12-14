@@ -84,9 +84,26 @@ enum FusionEngine {
                 // Cursor writes: {"type":"turn_ended","status":"error","error":"…"}
                 // UI copy like "Connection failed…" maps here via status=error.
                 let raw = newest.endedError?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                let message = raw.isEmpty ? "对话异常结束" : raw
-                activity = .alert(message: message)
-                reasonTag = "alert-error"
+                if isBenignTurnEndError(raw) {
+                    // Composer cancel / account switch — not a recoverable Connection failed.
+                    // Treat like a normal end so the card does not flash「异常」.
+                    if newestEndedRecently || recentWrite {
+                        activity = .stale
+                        reasonTag = "abort-stale"
+                    } else {
+                        activity = .idle
+                        reasonTag = "abort-ignored"
+                    }
+                } else if newestAge < MCConfig.alertConfirmDelay {
+                    // Hold the alert until the error has been the tail for a few seconds.
+                    // Short-lived errors (reconnect, swap account) usually get a new turn soon.
+                    activity = .stale
+                    reasonTag = "alert-grace"
+                } else {
+                    let message = raw.isEmpty ? "对话异常结束" : raw
+                    activity = .alert(message: message)
+                    reasonTag = "alert-error"
+                }
             } else if newestEndedRecently || (recentWrite && confirmedEnded) {
                 activity = .stale
                 reasonTag = "stale-ended"
@@ -198,5 +215,18 @@ enum FusionEngine {
         case .stale: return 2
         case .idle: return 3
         }
+    }
+
+    /// Intentional composer cancels (换号 / 用户停止 / AbortController) — not Connection failed.
+    private static func isBenignTurnEndError(_ error: String) -> Bool {
+        let e = error.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !e.isEmpty else { return false }
+        if e.contains("composer_abort_controller_aborted") { return true }
+        if e.contains("abort_controller_aborted") { return true }
+        if e == "aborted" || e.contains("user_aborted") || e.contains("user_cancelled") {
+            return true
+        }
+        if e.contains("cancelled_by_user") || e.contains("canceled_by_user") { return true }
+        return false
     }
 }

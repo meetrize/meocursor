@@ -53,6 +53,10 @@ enum MCConfig {
     static let tooltipMaxChars = 1800
     /// Max time to wait for Skill JSON after sending an evolution meta-prompt.
     static let evolutionWaitTimeout: TimeInterval = 10 * 60
+    /// `turn_ended` status=error must stay the newest line this long before the card
+    /// becomes `.alert`. Covers brief cancel / account-switch glitches that clear once
+    /// the next turn starts writing.
+    static let alertConfirmDelay: TimeInterval = 12
     /// After a project lands on `turn_ended` error, wait this long then auto-send「继续」.
     static let autoContinueOnErrorDelay: TimeInterval = 10
     /// After sending「继续」, wait this long then re-check; if still alerting, retry.
