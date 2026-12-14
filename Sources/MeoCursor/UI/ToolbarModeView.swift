@@ -9,6 +9,7 @@ final class ToolbarModeView: NSView {
     static let controlHeight: CGFloat = 24
 
     var onSelectProject: ((String) -> Void)?
+    var onCloseProject: ((String) -> Void)?
     var onOpenHistoricalProject: ((HistoricalProject) -> Void)?
     var onToggleTransparent: ((Bool) -> Void)?
     var onTogglePin: ((Bool) -> Void)?
@@ -243,6 +244,10 @@ final class ToolbarModeView: NSView {
             chip.onClick = { [weak self] in
                 ToolbarSessionHoverPanel.shared.hideImmediately()
                 self?.onSelectProject?(id)
+            }
+            chip.onClose = { [weak self] in
+                ToolbarSessionHoverPanel.shared.hideImmediately()
+                self?.onCloseProject?(id)
             }
             applyChip(chip, project: project)
             chipStack.addArrangedSubview(chip)
@@ -539,9 +544,11 @@ private final class ToolbarProjectChipView: ProjectClickableView {
     private var recentSessions: [TranscriptSession] = []
     private let statusMark = BusyStatusView()
     private let nameLabel = NSTextField(labelWithString: "")
+    private let closeButton: NSButton
     private var hoverTracking: NSTrackingArea?
 
     override init(frame frameRect: NSRect) {
+        closeButton = ProjectClickableView.makeCloseIconButton(pointSize: 11)
         super.init(frame: frameRect)
         wantsLayer = true
         layer?.backgroundColor = Theme.panel.cgColor
@@ -554,7 +561,10 @@ private final class ToolbarProjectChipView: ProjectClickableView {
         nameLabel.lineBreakMode = .byTruncatingMiddle
         nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        let stack = NSStackView(views: [statusMark, nameLabel])
+        closeButton.target = self
+        closeButton.action = #selector(closeTapped)
+
+        let stack = NSStackView(views: [statusMark, nameLabel, closeButton])
         stack.orientation = .horizontal
         stack.spacing = 5
         stack.alignment = .centerY
@@ -563,12 +573,14 @@ private final class ToolbarProjectChipView: ProjectClickableView {
 
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
             stack.centerYAnchor.constraint(equalTo: centerYAnchor),
             statusMark.widthAnchor.constraint(equalToConstant: 12),
             statusMark.heightAnchor.constraint(equalToConstant: 12),
+            closeButton.widthAnchor.constraint(equalToConstant: 14),
+            closeButton.heightAnchor.constraint(equalToConstant: 14),
             heightAnchor.constraint(equalToConstant: ToolbarModeView.controlHeight),
-            widthAnchor.constraint(lessThanOrEqualToConstant: 140),
+            widthAnchor.constraint(lessThanOrEqualToConstant: 160),
         ])
     }
 
@@ -577,7 +589,7 @@ private final class ToolbarProjectChipView: ProjectClickableView {
 
     override var intrinsicContentSize: NSSize {
         let textWidth = nameLabel.intrinsicContentSize.width
-        let w = min(140, max(56, 8 + 12 + 5 + textWidth + 8))
+        let w = min(160, max(72, 8 + 12 + 5 + textWidth + 5 + 14 + 6))
         return NSSize(width: w, height: ToolbarModeView.controlHeight)
     }
 

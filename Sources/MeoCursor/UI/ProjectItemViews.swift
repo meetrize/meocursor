@@ -7,12 +7,13 @@ import AppKit
 class ProjectClickableView: NSView {
     var onClick: (() -> Void)?
     var onContinue: (() -> Void)?
+    var onClose: (() -> Void)?
 
     override var mouseDownCanMoveWindow: Bool { false }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard !isHidden, alphaValue > 0.01, frame.contains(point) else { return nil }
-        // Prefer NSControl subviews (e.g. 「继续」) so the cell click does not swallow them.
+        // Prefer NSControl subviews (e.g. 「继续」/关闭) so the cell click does not swallow them.
         let local = convert(point, from: superview)
         if let control = deepHitControl(in: self, localInSelf: local) {
             return control
@@ -24,8 +25,33 @@ class ProjectClickableView: NSView {
 
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
 
-    @objc fileprivate func continueTapped() {
+    @objc func continueTapped() {
         onContinue?()
+    }
+
+    @objc func closeTapped() {
+        onClose?()
+    }
+
+    /// Icon-only close control shared by list / card / icon cells.
+    static func makeCloseIconButton(pointSize: CGFloat = 14) -> NSButton {
+        let btn = NSButton(frame: .zero)
+        btn.bezelStyle = .inline
+        btn.isBordered = false
+        btn.imagePosition = .imageOnly
+        btn.toolTip = "关闭该项目的 Cursor 窗口"
+        btn.setContentHuggingPriority(.required, for: .horizontal)
+        btn.setContentCompressionResistancePriority(.required, for: .horizontal)
+        if #available(macOS 11.0, *) {
+            let base = NSImage(systemSymbolName: "xmark", accessibilityDescription: "关闭")
+            let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .semibold)
+                .applying(NSImage.SymbolConfiguration(paletteColors: [Theme.secondaryText]))
+            btn.image = base?.withSymbolConfiguration(config)
+        } else {
+            btn.title = "×"
+            btn.font = Theme.monoFont(size: pointSize)
+        }
+        return btn
     }
 
     private func deepHitControl(in view: NSView, localInSelf: NSPoint) -> NSControl? {
@@ -51,11 +77,13 @@ final class ProjectListItemView: ProjectClickableView {
     private let metaLabel = NSTextField(labelWithString: "")
     private let statusMark = BusyStatusView()
     private let continueButton: NSButton
+    private let closeButton: NSButton
     private let stack = NSStackView()
     private var compact = false
 
     override init(frame frameRect: NSRect) {
         continueButton = NSButton(title: "继续", target: nil, action: nil)
+        closeButton = ProjectClickableView.makeCloseIconButton()
         super.init(frame: frameRect)
         wantsLayer = true
         layer?.backgroundColor = Theme.panel.cgColor
@@ -79,7 +107,10 @@ final class ProjectListItemView: ProjectClickableView {
         continueButton.action = #selector(continueTapped)
         continueButton.setContentHuggingPriority(.required, for: .horizontal)
 
-        let top = NSStackView(views: [nameLabel, NSView(), continueButton, statusMark, statusLabel])
+        closeButton.target = self
+        closeButton.action = #selector(closeTapped)
+
+        let top = NSStackView(views: [nameLabel, NSView(), continueButton, statusMark, statusLabel, closeButton])
         top.orientation = .horizontal
         top.alignment = .centerY
         top.spacing = 8
@@ -97,6 +128,8 @@ final class ProjectListItemView: ProjectClickableView {
             stack.centerYAnchor.constraint(equalTo: centerYAnchor),
             statusMark.widthAnchor.constraint(equalToConstant: 12),
             statusMark.heightAnchor.constraint(equalToConstant: 12),
+            closeButton.widthAnchor.constraint(equalToConstant: 18),
+            closeButton.heightAnchor.constraint(equalToConstant: 18),
         ])
     }
 
@@ -112,6 +145,7 @@ final class ProjectListItemView: ProjectClickableView {
         statusLabel.textColor = Theme.activityColor(project.activity)
         statusLabel.isHidden = strip
         continueButton.isHidden = strip
+        closeButton.isHidden = false
         if project.activity.isAlert {
             continueButton.contentTintColor = Theme.alert
         } else {
@@ -143,10 +177,12 @@ final class ProjectCardItemView: ProjectClickableView {
     private let metaLabel = NSTextField(labelWithString: "")
     private let statusMark = BusyStatusView()
     private let continueButton: NSButton
+    private let closeButton: NSButton
     private let glyphBox = NSView()
 
     override init(frame frameRect: NSRect) {
         continueButton = NSButton(title: "继续", target: nil, action: nil)
+        closeButton = ProjectClickableView.makeCloseIconButton()
         super.init(frame: frameRect)
         wantsLayer = true
         layer?.backgroundColor = Theme.panel.cgColor
@@ -181,7 +217,10 @@ final class ProjectCardItemView: ProjectClickableView {
         continueButton.action = #selector(continueTapped)
         continueButton.setContentHuggingPriority(.required, for: .horizontal)
 
-        let titleRow = NSStackView(views: [nameLabel, NSView(), continueButton, statusMark, statusLabel])
+        closeButton.target = self
+        closeButton.action = #selector(closeTapped)
+
+        let titleRow = NSStackView(views: [nameLabel, NSView(), continueButton, statusMark, statusLabel, closeButton])
         titleRow.orientation = .horizontal
         titleRow.alignment = .centerY
         titleRow.spacing = 6
@@ -211,6 +250,8 @@ final class ProjectCardItemView: ProjectClickableView {
             glyph.trailingAnchor.constraint(lessThanOrEqualTo: glyphBox.trailingAnchor, constant: -2),
             statusMark.widthAnchor.constraint(equalToConstant: 12),
             statusMark.heightAnchor.constraint(equalToConstant: 12),
+            closeButton.widthAnchor.constraint(equalToConstant: 18),
+            closeButton.heightAnchor.constraint(equalToConstant: 18),
         ])
     }
 
@@ -242,11 +283,13 @@ final class ProjectIconItemView: ProjectClickableView {
     private let nameLabel = NSTextField(labelWithString: "")
     private let statusMark = BusyStatusView()
     private let continueButton: NSButton
+    private let closeButton: NSButton
     private var tileBottomToName: NSLayoutConstraint!
     private var tileBottomToSelf: NSLayoutConstraint!
 
     override init(frame frameRect: NSRect) {
         continueButton = NSButton(title: "续", target: nil, action: nil)
+        closeButton = ProjectClickableView.makeCloseIconButton(pointSize: 12)
         super.init(frame: frameRect)
         wantsLayer = true
 
@@ -275,6 +318,11 @@ final class ProjectIconItemView: ProjectClickableView {
         continueButton.action = #selector(continueTapped)
         continueButton.translatesAutoresizingMaskIntoConstraints = false
         tile.addSubview(continueButton)
+
+        closeButton.target = self
+        closeButton.action = #selector(closeTapped)
+        closeButton.translatesAutoresizingMaskIntoConstraints = false
+        tile.addSubview(closeButton)
 
         nameLabel.font = Theme.monoFont(size: 11)
         nameLabel.textColor = Theme.secondaryText
@@ -305,6 +353,11 @@ final class ProjectIconItemView: ProjectClickableView {
             statusMark.widthAnchor.constraint(equalToConstant: 12),
             statusMark.heightAnchor.constraint(equalToConstant: 12),
 
+            closeButton.topAnchor.constraint(equalTo: tile.topAnchor, constant: 4),
+            closeButton.leadingAnchor.constraint(equalTo: tile.leadingAnchor, constant: 4),
+            closeButton.widthAnchor.constraint(equalToConstant: 16),
+            closeButton.heightAnchor.constraint(equalToConstant: 16),
+
             continueButton.leadingAnchor.constraint(equalTo: tile.leadingAnchor, constant: 4),
             continueButton.bottomAnchor.constraint(equalTo: tile.bottomAnchor, constant: -4),
 
@@ -326,6 +379,7 @@ final class ProjectIconItemView: ProjectClickableView {
         tileBottomToSelf.isActive = hideName
         toolTip = projectTooltip(project, compact: true)
         continueButton.isHidden = hideName || tileSize < 56
+        closeButton.isHidden = tileSize < 40
         continueButton.contentTintColor = project.activity.isAlert ? Theme.alert : nil
 
         let color = Theme.activityColor(project.activity)

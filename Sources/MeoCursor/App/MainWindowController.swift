@@ -76,6 +76,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 self.applySnapshot(snap)
             }
         }
+        root.projects.onCloseProject = { [weak self] id in
+            guard let self else { return }
+            if let err = self.viewModel.closeProject(id) {
+                var snap = self.viewModel.snapshot
+                snap.errorMessage = err
+                self.applySnapshot(snap)
+            }
+        }
         root.projects.onOpenHistoricalProject = { [weak self] project in
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
@@ -246,6 +254,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.displayMode == .toolbar else { return }
                 if let err = self.viewModel.lastFocusError, !err.isEmpty {
+                    self.toolbarView?.flashError()
+                }
+            }
+        }
+        panel.toolbarView.onCloseProject = { [weak self] id in
+            guard let self else { return }
+            if let err = self.viewModel.closeProject(id) {
+                var snap = self.viewModel.snapshot
+                snap.errorMessage = err
+                self.applySnapshot(snap)
+                if self.displayMode == .toolbar {
                     self.toolbarView?.flashError()
                 }
             }

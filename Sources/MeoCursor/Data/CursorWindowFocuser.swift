@@ -57,6 +57,7 @@ enum CursorWindowFocuser {
         .sorted { $0.2 > $1.2 }
 
         guard let best = ranked.first else {
+            logWindowTitles(windows, label: trimmed, context: "focus")
             app.activate(options: [.activateAllWindows])
             return .noMatchingWindow
         }
@@ -76,6 +77,64 @@ enum CursorWindowFocuser {
             }
         }
 
+        return .focused(windowTitle: best.1)
+    }
+
+    /// Close the Cursor IDE window whose title matches `label` (via AX close button).
+    @discardableResult
+    static func closeWorkspace(label: String) -> FocusResult {
+        let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .failed }
+
+        if !AccessibilityPermission.ensureTrustedOrGuideUser() {
+            return .needsAccessibility
+        }
+        guard let app = cursorApplication() else { return .noCursor }
+        let pid = app.processIdentifier
+        let appElement = AXUIElementCreateApplication(pid)
+
+        guard let windows = copyWindows(appElement), !windows.isEmpty else {
+            return .noMatchingWindow
+        }
+
+        let ranked = windows.compactMap { window -> (AXUIElement, String, Int)? in
+            guard let title = copyTitle(window), !title.isEmpty else { return nil }
+            guard let score = matchScore(title: title, label: trimmed) else { return nil }
+            return (window, title, score)
+        }
+        .sorted { $0.2 > $1.2 }
+
+        guard let best = ranked.first else {
+            logWindowTitles(windows, label: trimmed, context: "close")
+            return .noMatchingWindow
+        }
+
+        deminiaturizeIfNeeded(best.0)
+
+        var closeRef: CFTypeRef?
+        let closeErr = AXUIElementCopyAttributeValue(
+            best.0,
+            kAXCloseButtonAttribute as CFString,
+            &closeRef
+        )
+        if closeErr == .success, let closeRef {
+            let closeBtn = unsafeBitCast(closeRef, to: AXUIElement.self)
+            let press = AXUIElementPerformAction(closeBtn, kAXPressAction as CFString)
+            if press == .success {
+                NSLog("[MeoCursor] closed Cursor window: %@", best.1)
+                return .focused(windowTitle: best.1)
+            }
+        }
+
+        // Fallback: raise window then ⌘W.
+        AXUIElementPerformAction(best.0, kAXRaiseAction as CFString)
+        AXUIElementSetAttributeValue(best.0, kAXMainAttribute as CFString, kCFBooleanTrue)
+        activateCursor(app)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+            activateCursor(app)
+            postKey(0x0D, flags: [.maskCommand]) // ⌘W
+        }
+        NSLog("[MeoCursor] close via ⌘W: %@", best.1)
         return .focused(windowTitle: best.1)
     }
 
@@ -197,32 +256,60 @@ enum CursorWindowFocuser {
 
     // MARK: - Match
 
+    /// Cursor/VS Code titles are often `file — workspace — Cursor` (folder mid/end),
+    /// not only `workspace - …` (folder prefix). Score any solid segment hit.
     private static func matchScore(title: String, label: String) -> Int? {
-        let t = title
-        let l = label
-        if t.compare(l, options: [.caseInsensitive]) == .orderedSame {
+        let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let l = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty, !l.isEmpty else { return nil }
+
+        if t.caseInsensitiveCompare(l) == .orderedSame {
             return 100
         }
-        let prefixDash = l + " -"
-        if t.hasPrefix(prefixDash) || t.lowercased().hasPrefix(prefixDash.lowercased()) {
-            return 90
-        }
-        for sep in [" —", " –", " — ", " – "] {
-            let p = l + sep
-            if t.hasPrefix(p) || t.lowercased().hasPrefix(p.lowercased()) {
-                return 85
+
+        let tLower = t.lowercased()
+        let lLower = l.lowercased()
+
+        if tLower.hasPrefix(lLower) {
+            if t.count == l.count { return 100 }
+            let next = t[t.index(t.startIndex, offsetBy: l.count)]
+            if next.isWhitespace || "-—–|/([{".contains(next) {
+                return 90
             }
         }
-        if t.count >= l.count {
-            let head = String(t.prefix(l.count))
-            if head.caseInsensitiveCompare(l) == .orderedSame {
-                if t.count == l.count { return 100 }
-                let next = t[t.index(t.startIndex, offsetBy: l.count)]
-                if !next.isLetter && !next.isNumber {
-                    return 70
+
+        // Normalize common dash / pipe separators, then match whole segments.
+        // e.g. "App.swift — macquickfinder — Cursor" → ["App.swift", "macquickfinder", "Cursor"]
+        let normalized = t
+            .replacingOccurrences(of: " — ", with: " - ")
+            .replacingOccurrences(of: " – ", with: " - ")
+            .replacingOccurrences(of: " —", with: " -")
+            .replacingOccurrences(of: " –", with: " -")
+            .replacingOccurrences(of: " | ", with: " - ")
+        let parts = normalized
+            .components(separatedBy: " - ")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+
+        for (idx, part) in parts.enumerated() {
+            if part.caseInsensitiveCompare(l) == .orderedSame {
+                // Prefer earlier workspace-like segments over trailing app name.
+                return max(50, 85 - idx)
+            }
+            let pLower = part.lowercased()
+            if pLower.hasPrefix(lLower), part.count > l.count {
+                let next = part[part.index(part.startIndex, offsetBy: l.count)]
+                if next.isWhitespace || "/([{".contains(next) {
+                    return max(45, 75 - idx)
                 }
             }
         }
+
+        // Path-ish titles: ".../macquickfinder" or ".../macquickfinder/..."
+        if tLower.hasSuffix("/" + lLower) || tLower.contains("/" + lLower + "/") {
+            return 55
+        }
+
         return nil
     }
 
@@ -246,8 +333,26 @@ enum CursorWindowFocuser {
     private static func copyTitle(_ window: AXUIElement) -> String? {
         var ref: CFTypeRef?
         let err = AXUIElementCopyAttributeValue(window, kAXTitleAttribute as CFString, &ref)
-        guard err == .success else { return nil }
-        return ref as? String
+        if err == .success, let title = ref as? String, !title.isEmpty {
+            return title
+        }
+        // Some Electron builds leave AXTitle empty; document path often still has the folder.
+        var docRef: CFTypeRef?
+        let docErr = AXUIElementCopyAttributeValue(window, kAXDocumentAttribute as CFString, &docRef)
+        if docErr == .success, let doc = docRef as? String, !doc.isEmpty {
+            return doc
+        }
+        return nil
+    }
+
+    private static func logWindowTitles(_ windows: [AXUIElement], label: String, context: String) {
+        let titles = windows.map { copyTitle($0) ?? "<empty>" }
+        NSLog(
+            "[MeoCursor] no match for label=%@ during %@; AX titles=%@",
+            label,
+            context,
+            titles.joined(separator: " | ")
+        )
     }
 
     private static func deminiaturizeIfNeeded(_ window: AXUIElement) {

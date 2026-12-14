@@ -6,6 +6,8 @@ final class ProjectWallView: NSView {
     var onSelectProject: ((String) -> Void)?
     /// Send「继续」into that project's Cursor chat input.
     var onContinueProject: ((String) -> Void)?
+    /// Close that project's Cursor IDE window.
+    var onCloseProject: ((String) -> Void)?
     var onOpenHistoricalProject: ((HistoricalProject) -> Void)?
     /// Fired after a note is saved/cleared so Bridge can republish snapshot.
     var onProjectNoteChanged: (() -> Void)?
@@ -447,15 +449,21 @@ final class ProjectWallView: NSView {
         let cont: () -> Void = { [weak self] in
             self?.onContinueProject?(id)
         }
+        let close: () -> Void = { [weak self] in
+            self?.onCloseProject?(id)
+        }
         if let list = view as? ProjectListItemView {
             list.onClick = click
             list.onContinue = cont
+            list.onClose = close
         } else if let card = view as? ProjectCardItemView {
             card.onClick = click
             card.onContinue = cont
+            card.onClose = close
         } else if let icon = view as? ProjectIconItemView {
             icon.onClick = click
             icon.onContinue = cont
+            icon.onClose = close
         }
         view.menu = makeNoteMenu(projectId: project.id, label: project.label)
         applyContent(view, project: project)
@@ -471,6 +479,14 @@ final class ProjectWallView: NSView {
         cont.target = self
         cont.representedObject = projectId
         menu.addItem(cont)
+        let closeItem = NSMenuItem(
+            title: "关闭 Cursor 窗口",
+            action: #selector(closeFromMenu(_:)),
+            keyEquivalent: ""
+        )
+        closeItem.target = self
+        closeItem.representedObject = projectId
+        menu.addItem(closeItem)
         menu.addItem(.separator())
         let hasNote = Preferences.projectNote(for: projectId) != nil
         let item = NSMenuItem(
@@ -497,6 +513,11 @@ final class ProjectWallView: NSView {
     @objc private func continueFromMenu(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String else { return }
         onContinueProject?(id)
+    }
+
+    @objc private func closeFromMenu(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        onCloseProject?(id)
     }
 
     @objc private func editNoteFromMenu(_ sender: NSMenuItem) {

@@ -162,6 +162,28 @@ final class PortalViewModel {
         promptTargetProjectID = trimmed
     }
 
+    /// Close the Cursor IDE window for this project label.
+    @discardableResult
+    func closeProject(_ projectID: String) -> String? {
+        let target = projectID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty else {
+            lastFocusError = "项目无效"
+            return lastFocusError
+        }
+        let result = CursorWindowFocuser.closeWorkspace(label: target)
+        applyFocusResult(result, projectID: target)
+        if case .focused = result {
+            lastFocusError = nil
+            if filteredProjectID == target { filteredProjectID = nil }
+            if promptTargetProjectID == target { promptTargetProjectID = nil }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                self?.forceScan()
+            }
+            return nil
+        }
+        return lastFocusError
+    }
+
     /// Send a prompt into a project's Cursor AI input (paste + Return).
     /// When `projectID` is nil, uses the current prompt / filter selection.
     @discardableResult
@@ -198,7 +220,7 @@ final class PortalViewModel {
         case .noCursor:
             lastFocusError = "未找到 Cursor 进程"
         case .noMatchingWindow:
-            lastFocusError = "未找到标题以「\(projectID)」开头的 Cursor 窗口"
+            lastFocusError = "未找到标题含「\(projectID)」的 Cursor 窗口"
         case .failed:
             lastFocusError = "操作失败"
         }
