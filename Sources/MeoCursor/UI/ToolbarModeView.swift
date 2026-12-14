@@ -322,6 +322,7 @@ final class ToolbarModeView: NSView {
 
     private static func activityWeight(_ activity: ProjectActivity) -> Int {
         switch activity {
+        case .alert: return 4
         case .busy: return 3
         case .stale: return 2
         case .idle: return 1
@@ -615,14 +616,23 @@ private final class ToolbarProjectChipView: ProjectClickableView {
         projectLabel = project.label
         self.recentSessions = recentSessions
         nameLabel.stringValue = project.label
-        // Hover panel replaces a long tooltip; keep a short click hint only.
-        toolTip = "点击切换到 Cursor"
+        if let msg = project.activity.alertMessage, !msg.isEmpty {
+            toolTip = "异常：\(msg)\n点击切换到 Cursor"
+        } else {
+            toolTip = "点击切换到 Cursor"
+        }
         statusMark.apply(activity: project.activity)
-        layer?.borderColor = selected ? Theme.busy.withAlphaComponent(0.7).cgColor : Theme.divider.cgColor
-        layer?.borderWidth = selected ? 1.5 : 1
-        layer?.backgroundColor = selected
-            ? Theme.busy.withAlphaComponent(0.08).cgColor
-            : Theme.panel.cgColor
+        if project.activity.isAlert {
+            layer?.borderColor = Theme.alert.withAlphaComponent(selected ? 0.95 : 0.75).cgColor
+            layer?.borderWidth = selected ? 1.5 : 1.25
+            layer?.backgroundColor = Theme.alert.withAlphaComponent(0.1).cgColor
+        } else {
+            layer?.borderColor = selected ? Theme.busy.withAlphaComponent(0.7).cgColor : Theme.divider.cgColor
+            layer?.borderWidth = selected ? 1.5 : 1
+            layer?.backgroundColor = selected
+                ? Theme.busy.withAlphaComponent(0.08).cgColor
+                : Theme.panel.cgColor
+        }
         invalidateIntrinsicContentSize()
     }
 }

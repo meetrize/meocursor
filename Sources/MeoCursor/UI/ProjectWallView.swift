@@ -4,6 +4,8 @@ import AppKit
 /// Narrow widths: icon tabs → compact popups → content auto-switches to strip-friendly layout.
 final class ProjectWallView: NSView {
     var onSelectProject: ((String) -> Void)?
+    /// Send「继续」into that project's Cursor chat input.
+    var onContinueProject: ((String) -> Void)?
     var onOpenHistoricalProject: ((HistoricalProject) -> Void)?
     /// Fired after a note is saved/cleared so Bridge can republish snapshot.
     var onProjectNoteChanged: (() -> Void)?
@@ -442,12 +444,18 @@ final class ProjectWallView: NSView {
             self?.applyOptimisticSelection(id)
             self?.onSelectProject?(id)
         }
+        let cont: () -> Void = { [weak self] in
+            self?.onContinueProject?(id)
+        }
         if let list = view as? ProjectListItemView {
             list.onClick = click
+            list.onContinue = cont
         } else if let card = view as? ProjectCardItemView {
             card.onClick = click
+            card.onContinue = cont
         } else if let icon = view as? ProjectIconItemView {
             icon.onClick = click
+            icon.onContinue = cont
         }
         view.menu = makeNoteMenu(projectId: project.id, label: project.label)
         applyContent(view, project: project)
@@ -455,6 +463,15 @@ final class ProjectWallView: NSView {
 
     private func makeNoteMenu(projectId: String, label: String) -> NSMenu {
         let menu = NSMenu(title: "项目")
+        let cont = NSMenuItem(
+            title: "发送「继续」",
+            action: #selector(continueFromMenu(_:)),
+            keyEquivalent: ""
+        )
+        cont.target = self
+        cont.representedObject = projectId
+        menu.addItem(cont)
+        menu.addItem(.separator())
         let hasNote = Preferences.projectNote(for: projectId) != nil
         let item = NSMenuItem(
             title: hasNote ? "编辑备注…" : "添加备注…",
@@ -475,6 +492,11 @@ final class ProjectWallView: NSView {
             menu.addItem(clear)
         }
         return menu
+    }
+
+    @objc private func continueFromMenu(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        onContinueProject?(id)
     }
 
     @objc private func editNoteFromMenu(_ sender: NSMenuItem) {

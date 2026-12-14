@@ -10,12 +10,15 @@ enum Theme {
     static let busy = NSColor(srgbRed: 0xE2 / 255, green: 0x4B / 255, blue: 0x2E / 255, alpha: 1)
     static let idle = NSColor(srgbRed: 0x1A / 255, green: 0xA3 / 255, blue: 0x6A / 255, alpha: 1)
     static let stale = NSColor(srgbRed: 0xC4 / 255, green: 0x8A / 255, blue: 0x0A / 255, alpha: 1)
+    /// Agent turn failed (Connection failed / deadline / auth…).
+    static let alert = NSColor(srgbRed: 0xB4 / 255, green: 0x1C / 255, blue: 0x2B / 255, alpha: 1)
     static let liveGreen = NSColor(srgbRed: 0x1A / 255, green: 0xA3 / 255, blue: 0x6A / 255, alpha: 1)
     static let liveRed = NSColor(srgbRed: 0xD9 / 255, green: 0x3A / 255, blue: 0x3A / 255, alpha: 1)
 
     static func activityColor(_ activity: ProjectActivity) -> NSColor {
         switch activity {
         case .busy: return busy
+        case .alert: return alert
         case .stale: return stale
         case .idle: return idle
         }

@@ -19,6 +19,9 @@ enum BridgeSnapshotEncoder {
             if let t = p.lastActivityAt {
                 row["lastActivityAt"] = Int(t.timeIntervalSince1970)
             }
+            if let msg = p.activity.alertMessage, !msg.isEmpty {
+                row["alertMessage"] = msg
+            }
             if case .success(let url) = ProjectPathResolver.resolveRoot(projectId: p.id, snapshot: snap) {
                 row["path"] = url.path
             }
@@ -48,6 +51,12 @@ enum BridgeSnapshotEncoder {
                 "turnStatus": turnString(s.turnStatus),
                 "open": s.projectCurrentlyOpen,
             ]
+            if let status = s.endedStatus {
+                row["endedStatus"] = status
+            }
+            if let err = s.endedError, !err.isEmpty {
+                row["endedError"] = err
+            }
             if includeBody {
                 row["promptPreview"] = truncate(s.lastPrompt, maxPreviewChars)
                 row["answerPreview"] = truncate(s.lastAnswer, maxPreviewChars)
@@ -79,6 +88,7 @@ enum BridgeSnapshotEncoder {
     private static func activityString(_ a: ProjectActivity) -> String {
         switch a {
         case .busy: return "busy"
+        case .alert: return "alert"
         case .stale: return "stale"
         case .idle: return "idle"
         }

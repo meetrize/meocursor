@@ -114,7 +114,12 @@ final class ToolbarSessionHoverPanel {
         row.edgeInsets = NSEdgeInsets(top: 2, left: 0, bottom: 2, right: 0)
 
         let mark = BusyStatusView(frame: NSRect(x: 0, y: 0, width: 12, height: 12))
-        mark.setActive(session.turnStatus == .streaming, color: Theme.turnColor(session.turnStatus))
+        let errored = session.endedWithError && session.turnStatus == .ended
+        if errored {
+            mark.apply(activity: .alert(message: session.endedError ?? "对话异常结束"))
+        } else {
+            mark.setActive(session.turnStatus == .streaming, color: Theme.turnColor(session.turnStatus))
+        }
         mark.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             mark.widthAnchor.constraint(equalToConstant: 12),
@@ -124,10 +129,16 @@ final class ToolbarSessionHoverPanel {
         let time = makeSecondaryLabel(RelativeTime.clock(session.modifiedAt))
         time.setContentHuggingPriority(.required, for: .horizontal)
 
-        let prompt = session.lastPrompt.isEmpty
-            ? session.turnStatus.shortLabel
-            : TranscriptPreviewReader.abbreviate(session.lastPrompt, limit: 42)
+        let prompt: String
+        if errored, let err = session.endedError, !err.isEmpty {
+            prompt = "异常：" + TranscriptPreviewReader.abbreviate(err, limit: 36)
+        } else if session.lastPrompt.isEmpty {
+            prompt = session.turnStatus.shortLabel
+        } else {
+            prompt = TranscriptPreviewReader.abbreviate(session.lastPrompt, limit: 42)
+        }
         let body = makePrimaryLabel(prompt)
+        if errored { body.textColor = Theme.alert }
         body.lineBreakMode = .byTruncatingTail
         body.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
@@ -135,9 +146,9 @@ final class ToolbarSessionHoverPanel {
         row.addArrangedSubview(time)
         row.addArrangedSubview(body)
         row.toolTip = [
-            session.turnStatus.shortLabel,
+            errored ? "异常" : session.turnStatus.shortLabel,
             RelativeTime.format(session.modifiedAt),
-            session.lastPrompt.isEmpty ? nil : session.lastPrompt,
+            errored ? session.endedError : (session.lastPrompt.isEmpty ? nil : session.lastPrompt),
         ].compactMap { $0 }.joined(separator: "\n")
         return row
     }

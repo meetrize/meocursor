@@ -53,6 +53,13 @@ enum MCConfig {
     static let tooltipMaxChars = 1800
     /// Max time to wait for Skill JSON after sending an evolution meta-prompt.
     static let evolutionWaitTimeout: TimeInterval = 10 * 60
+    /// After a project lands on `turn_ended` error, wait this long then auto-send「继续」.
+    static let autoContinueOnErrorDelay: TimeInterval = 10
+    /// After sending「继续」, wait this long then re-check; if still alerting, retry.
+    static let autoContinueVerifyDelay: TimeInterval = 8
+    /// Max send attempts per error fingerprint (Connection failed may need a few tries).
+    static let autoContinueMaxAttempts = 4
+    static let autoContinuePrompt = "继续"
 
     static var projectsRoot: URL {
         FileManager.default.homeDirectoryForCurrentUser

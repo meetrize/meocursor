@@ -2,6 +2,8 @@ import Foundation
 
 enum ProjectActivity: Equatable {
     case busy(reason: BusyReason)
+    /// Latest agent turn ended with `status: error` (Connection failed / timeout / …).
+    case alert(message: String)
     case stale
     case idle
 
@@ -10,12 +12,24 @@ enum ProjectActivity: Equatable {
         return false
     }
 
+    var isAlert: Bool {
+        if case .alert = self { return true }
+        return false
+    }
+
     var shortLabel: String {
         switch self {
         case .busy: return "忙碌"
+        case .alert: return "异常"
         case .stale: return "刚停"
         case .idle: return "空闲"
         }
+    }
+
+    /// Full error text when `.alert`, else nil.
+    var alertMessage: String? {
+        if case .alert(let message) = self { return message }
+        return nil
     }
 }
 
@@ -65,6 +79,8 @@ struct TranscriptSession: Identifiable, Equatable {
     var modifiedAt: Date
     var turnStatus: TurnStatus
     var endedStatus: String?
+    /// Error payload from last `turn_ended` when `endedStatus == "error"`.
+    var endedError: String? = nil
     /// Top-level kind of the last complete jsonl line: `user` / `assistant` / `turn_ended` / …
     var lastLineKind: String = ""
     /// True when the owning workspace is not among currently open Cursor projects.
@@ -73,6 +89,10 @@ struct TranscriptSession: Identifiable, Equatable {
     var lastPrompt: String = ""
     /// Latest assistant text answer (full, cleaned). Empty if unavailable.
     var lastAnswer: String = ""
+
+    var endedWithError: Bool {
+        endedStatus?.caseInsensitiveCompare("error") == .orderedSame
+    }
 }
 
 struct PortalKPI: Equatable {

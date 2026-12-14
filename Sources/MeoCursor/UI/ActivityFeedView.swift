@@ -438,33 +438,56 @@ final class ActivityRowView: NSView {
     func apply(_ session: TranscriptSession) {
         projectLabel.stringValue = session.projectLabel
         timeLabel.stringValue = RelativeTime.clock(session.modifiedAt)
-        statusLabel.stringValue = session.turnStatus.shortLabel
-        statusLabel.textColor = Theme.turnColor(session.turnStatus)
+
+        let errored = session.endedWithError && session.turnStatus == .ended
+        if errored {
+            statusLabel.stringValue = "异常"
+            statusLabel.textColor = Theme.alert
+        } else {
+            statusLabel.stringValue = session.turnStatus.shortLabel
+            statusLabel.textColor = Theme.turnColor(session.turnStatus)
+        }
 
         let promptFull = session.lastPrompt
         let answerFull = session.lastAnswer
         let promptShort = TranscriptPreviewReader.abbreviate(promptFull, limit: MCConfig.promptAbbrevLimit)
         let answerShort = TranscriptPreviewReader.abbreviate(answerFull, limit: MCConfig.answerAbbrevLimit)
+        let errorFull = session.endedError ?? ""
 
         promptLabel.stringValue = "你：\(promptShort)"
-        answerLabel.stringValue = "AI：\(answerShort)"
+        if errored, !errorFull.isEmpty {
+            let errShort = TranscriptPreviewReader.abbreviate(errorFull, limit: MCConfig.answerAbbrevLimit)
+            answerLabel.stringValue = "异常：\(errShort)"
+            answerLabel.textColor = Theme.alert
+        } else {
+            answerLabel.stringValue = "AI：\(answerShort)"
+            answerLabel.textColor = Theme.secondaryText
+        }
         promptLabel.toolTip = "提示词\n\n" + TranscriptPreviewReader.tooltipText(promptFull)
-        answerLabel.toolTip = "AI 回答\n\n" + TranscriptPreviewReader.tooltipText(answerFull)
-        toolTip = [
+        answerLabel.toolTip = errored && !errorFull.isEmpty
+            ? "异常\n\n" + TranscriptPreviewReader.tooltipText(errorFull)
+            : "AI 回答\n\n" + TranscriptPreviewReader.tooltipText(answerFull)
+        var tipLines = [
             "项目：\(session.projectLabel)",
             "会话：\(session.id)",
             "",
             "提示词：",
             TranscriptPreviewReader.tooltipText(promptFull),
-            "",
-            "AI 回答：",
-            TranscriptPreviewReader.tooltipText(answerFull),
-            "",
-            "文件：\(session.fileURL.path)",
-        ].joined(separator: "\n")
+        ]
+        if errored, !errorFull.isEmpty {
+            tipLines += ["", "异常：", TranscriptPreviewReader.tooltipText(errorFull)]
+        } else {
+            tipLines += ["", "AI 回答：", TranscriptPreviewReader.tooltipText(answerFull)]
+        }
+        tipLines += ["", "文件：\(session.fileURL.path)"]
+        toolTip = tipLines.joined(separator: "\n")
 
         let streaming = session.turnStatus == .streaming
-        statusMark.setActive(streaming, color: Theme.turnColor(session.turnStatus))
+        if errored {
+            statusMark.apply(activity: .alert(message: errorFull.isEmpty ? "对话异常结束" : errorFull))
+        } else {
+            statusMark.setActive(streaming, color: Theme.turnColor(session.turnStatus))
+        }
 
         closedTag.isHidden = session.projectCurrentlyOpen
         let alpha: CGFloat = session.projectCurrentlyOpen ? 1.0 : 0.55

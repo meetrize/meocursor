@@ -53,10 +53,16 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             statusItem?.button?.image = idleImage
         }
         let busyN = snapshot.kpi.busyCount
+        let alertN = snapshot.projects.filter(\.activity.isAlert).count
         let openN = snapshot.kpi.projectCount
-        statusItem?.button?.toolTip = busyN > 0
-            ? "MeoCursor · \(openN) 开 / \(busyN) 忙"
-            : "MeoCursor · \(openN) 个打开项目"
+        var tip = "MeoCursor · \(openN) 个打开项目"
+        if busyN > 0 || alertN > 0 {
+            var parts: [String] = ["\(openN) 开"]
+            if busyN > 0 { parts.append("\(busyN) 忙") }
+            if alertN > 0 { parts.append("\(alertN) 异常") }
+            tip = "MeoCursor · " + parts.joined(separator: " / ")
+        }
+        statusItem?.button?.toolTip = tip
     }
 
     // MARK: - NSMenuDelegate
@@ -202,15 +208,28 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
     private static func statusDotImage(for activity: ProjectActivity) -> NSImage {
         let size = NSSize(width: 12, height: 12)
-        if activity.isBusy, #available(macOS 11.0, *) {
-            let base = NSImage(
-                systemSymbolName: "arrow.triangle.2.circlepath",
-                accessibilityDescription: activity.shortLabel
-            )
-            let config = NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
-                .applying(NSImage.SymbolConfiguration(paletteColors: [Theme.busy]))
-            if let symbol = base?.withSymbolConfiguration(config) {
-                return rasterize(symbol, size: size)
+        if #available(macOS 11.0, *) {
+            if activity.isBusy {
+                let base = NSImage(
+                    systemSymbolName: "arrow.triangle.2.circlepath",
+                    accessibilityDescription: activity.shortLabel
+                )
+                let config = NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
+                    .applying(NSImage.SymbolConfiguration(paletteColors: [Theme.busy]))
+                if let symbol = base?.withSymbolConfiguration(config) {
+                    return rasterize(symbol, size: size)
+                }
+            }
+            if activity.isAlert {
+                let base = NSImage(
+                    systemSymbolName: "exclamationmark.triangle.fill",
+                    accessibilityDescription: activity.shortLabel
+                )
+                let config = NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
+                    .applying(NSImage.SymbolConfiguration(paletteColors: [Theme.alert]))
+                if let symbol = base?.withSymbolConfiguration(config) {
+                    return rasterize(symbol, size: size)
+                }
             }
         }
         return rasterizeDot(color: Theme.activityColor(activity), size: size)

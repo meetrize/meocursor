@@ -4,6 +4,8 @@ struct TranscriptTailResult: Equatable {
     /// True only when the **last complete JSON line** has top-level `type == turn_ended`.
     var sawTurnEnded: Bool
     var endedStatus: String?
+    /// `error` string from a `turn_ended` row (Connection failed / deadline / …).
+    var endedError: String?
     /// Rough role/type of the last complete line: turn_ended / user / assistant / other.
     var lastLineKind: String
     /// True when the file ends with a partial (not yet closed) JSONL line — strong Busy signal.
@@ -17,6 +19,7 @@ enum TranscriptTailReader {
             return TranscriptTailResult(
                 sawTurnEnded: false,
                 endedStatus: nil,
+                endedError: nil,
                 lastLineKind: "missing",
                 hasIncompleteTrailer: false
             )
@@ -30,6 +33,7 @@ enum TranscriptTailReader {
             return TranscriptTailResult(
                 sawTurnEnded: false,
                 endedStatus: nil,
+                endedError: nil,
                 lastLineKind: "error",
                 hasIncompleteTrailer: false
             )
@@ -38,6 +42,7 @@ enum TranscriptTailReader {
             return TranscriptTailResult(
                 sawTurnEnded: false,
                 endedStatus: nil,
+                endedError: nil,
                 lastLineKind: "empty",
                 hasIncompleteTrailer: false
             )
@@ -51,6 +56,7 @@ enum TranscriptTailReader {
             return TranscriptTailResult(
                 sawTurnEnded: false,
                 endedStatus: nil,
+                endedError: nil,
                 lastLineKind: "error",
                 hasIncompleteTrailer: false
             )
@@ -61,6 +67,7 @@ enum TranscriptTailReader {
             return TranscriptTailResult(
                 sawTurnEnded: false,
                 endedStatus: nil,
+                endedError: nil,
                 lastLineKind: "error",
                 hasIncompleteTrailer: false
             )
@@ -79,9 +86,12 @@ enum TranscriptTailReader {
 
             if let type = obj["type"] as? String, type == "turn_ended" {
                 let status = obj["status"] as? String
+                let err = (obj["error"] as? String)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
                 return TranscriptTailResult(
                     sawTurnEnded: true,
                     endedStatus: status,
+                    endedError: (err?.isEmpty == false) ? err : nil,
                     lastLineKind: "turn_ended",
                     hasIncompleteTrailer: incomplete
                 )
@@ -91,6 +101,7 @@ enum TranscriptTailReader {
                     return TranscriptTailResult(
                         sawTurnEnded: false,
                         endedStatus: nil,
+                        endedError: nil,
                         lastLineKind: "user",
                         hasIncompleteTrailer: incomplete
                     )
@@ -99,6 +110,7 @@ enum TranscriptTailReader {
                     return TranscriptTailResult(
                         sawTurnEnded: false,
                         endedStatus: nil,
+                        endedError: nil,
                         lastLineKind: "assistant",
                         hasIncompleteTrailer: incomplete
                     )
@@ -108,6 +120,7 @@ enum TranscriptTailReader {
                 return TranscriptTailResult(
                     sawTurnEnded: false,
                     endedStatus: nil,
+                    endedError: nil,
                     lastLineKind: type,
                     hasIncompleteTrailer: incomplete
                 )
@@ -115,6 +128,7 @@ enum TranscriptTailReader {
             return TranscriptTailResult(
                 sawTurnEnded: false,
                 endedStatus: nil,
+                endedError: nil,
                 lastLineKind: "other",
                 hasIncompleteTrailer: incomplete
             )
@@ -123,6 +137,7 @@ enum TranscriptTailReader {
         return TranscriptTailResult(
             sawTurnEnded: false,
             endedStatus: nil,
+            endedError: nil,
             lastLineKind: "unknown",
             hasIncompleteTrailer: incomplete
         )

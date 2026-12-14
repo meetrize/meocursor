@@ -51,6 +51,19 @@ enum AccessibilityPermission {
         return false
     }
 
+    /// Auto-continue / sendPrompt hit AX denial — force a recheck and show the guide again
+    /// (reinstall changes code signature; macOS treats MeoCursor as a new app).
+    @discardableResult
+    static func forceGuideAfterDeniedSend() -> Bool {
+        invalidateCache()
+        if isTrusted(forceRecheck: true) { return true }
+        didOfferSettingsThisLaunch = false
+        DispatchQueue.main.async {
+            presentSettingsAlert()
+        }
+        return false
+    }
+
     static func openSystemSettings() {
         // macOS 13+ Privacy → Accessibility. Newer builds still accept this URL.
         let candidates = [

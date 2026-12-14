@@ -76,6 +76,15 @@ enum Preferences {
         set { defaults.set(newValue, forKey: Keys.focusAIInput) }
     }
 
+    /// When a chat ends with `status: error`, wait then auto-send「继续」into that IDE.
+    static var autoContinueOnError: Bool {
+        get {
+            if defaults.object(forKey: Keys.autoContinueOnError) == nil { return true }
+            return defaults.bool(forKey: Keys.autoContinueOnError)
+        }
+        set { defaults.set(newValue, forKey: Keys.autoContinueOnError) }
+    }
+
     static var projectWallLayout: ProjectWallLayout {
         get {
             if let raw = defaults.string(forKey: Keys.wallLayout),
@@ -305,6 +314,7 @@ enum Preferences {
         static let showClosed = "meocursor.showClosedProjectSessions"
         static let projectsRatio = "meocursor.projectsColumnRatio"
         static let focusAIInput = "meocursor.focusAIInputAfterSwitch"
+        static let autoContinueOnError = "meocursor.autoContinueOnError"
         static let wallLayout = "meocursor.projectWallLayout"
         static let wallDensity = "meocursor.projectWallDensity"
         static let evolutionAutoSend = "meocursor.evolutionAutoSend"

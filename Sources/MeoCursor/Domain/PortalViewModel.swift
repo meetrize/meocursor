@@ -22,6 +22,14 @@ final class PortalViewModel {
     private var wakeObservers: [NSObjectProtocol] = []
     private var fsWatcher: ProjectsRootWatcher?
     private var agentStoresWatcher: ProjectsRootWatcher?
+    /// projectID → pending「继续」dispatch after error.
+    private var autoContinueWorkItems: [String: DispatchWorkItem] = [:]
+    /// Fingerprint → send attempts (verified success clears / leaves alert).
+    private var autoContinueAttempts: [String: Int] = [:]
+    /// Fingerprints considered done (cleared alert or hit max attempts).
+    private var autoContinueDoneFingerprints: Set<String> = []
+    /// Sent and waiting for transcript to leave `.alert` — block reschedule spam.
+    private var autoContinuePendingVerify: Set<String> = []
 
     init(clock: Clock = SystemClock()) {
         self.clock = clock
@@ -40,6 +48,7 @@ final class PortalViewModel {
     func stop() {
         timer?.cancel()
         timer = nil
+        cancelAllAutoContinue()
         stopFSEvents()
         removeWakeObservers()
         endScanActivity()
@@ -119,6 +128,7 @@ final class PortalViewModel {
     private func publishOnMain(_ next: PortalSnapshot) {
         if Thread.isMainThread {
             snapshot = next
+            reconcileAutoContinue(for: next)
             onChange?(next)
         } else {
             publish(next)
@@ -152,16 +162,22 @@ final class PortalViewModel {
         promptTargetProjectID = trimmed
     }
 
-    /// Send a prompt into the selected project's Cursor AI input (paste + Return).
+    /// Send a prompt into a project's Cursor AI input (paste + Return).
+    /// When `projectID` is nil, uses the current prompt / filter selection.
     @discardableResult
-    func sendPrompt(_ text: String) -> String? {
-        let target = promptTargetProjectID ?? filteredProjectID
+    func sendPrompt(
+        _ text: String,
+        to projectID: String? = nil,
+        options: CursorWindowFocuser.SendOptions = .init()
+    ) -> String? {
+        let target = (projectID ?? promptTargetProjectID ?? filteredProjectID)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         guard let target, !target.isEmpty else {
             lastFocusError = "请先在左侧点选一个项目"
             return lastFocusError
         }
         promptTargetProjectID = target
-        let result = CursorWindowFocuser.sendPrompt(text, to: target)
+        let result = CursorWindowFocuser.sendPrompt(text, to: target, options: options)
         applyFocusResult(result, projectID: target)
         if case .focused = result {
             lastFocusError = nil
@@ -389,7 +405,188 @@ final class PortalViewModel {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.snapshot = next
+            self.reconcileAutoContinue(for: next)
             self.onChange?(next)
         }
+    }
+
+    // MARK: - Auto-continue after agent error
+
+    /// When a project is `.alert` (latest `turn_ended` status=error), schedule「继续」
+    /// after `MCConfig.autoContinueOnErrorDelay`. Cancels if the project leaves alert first.
+    /// If send did not clear the alert, verify + retry up to `autoContinueMaxAttempts`.
+    private func reconcileAutoContinue(for snap: PortalSnapshot) {
+        assert(Thread.isMainThread)
+        guard Preferences.autoContinueOnError else {
+            cancelAllAutoContinue()
+            return
+        }
+
+        let alerting = snap.projects.filter(\.activity.isAlert)
+        let alertIDs = Set(alerting.map(\.id))
+
+        for id in Array(autoContinueWorkItems.keys) where !alertIDs.contains(id) {
+            autoContinueWorkItems[id]?.cancel()
+            autoContinueWorkItems[id] = nil
+            writeAutoContinueCrumb("cancel \(id) (left alert)")
+        }
+
+        for project in alerting {
+            let fingerprint = autoContinueFingerprint(for: project)
+            if autoContinueDoneFingerprints.contains(fingerprint) { continue }
+            if autoContinuePendingVerify.contains(fingerprint) { continue }
+            if autoContinueWorkItems[project.id] != nil { continue }
+
+            let attempts = autoContinueAttempts[fingerprint] ?? 0
+            if attempts >= MCConfig.autoContinueMaxAttempts {
+                autoContinueDoneFingerprints.insert(fingerprint)
+                writeAutoContinueCrumb("give-up \(project.id) after \(attempts) attempts")
+                continue
+            }
+
+            let delay: TimeInterval = attempts == 0
+                ? MCConfig.autoContinueOnErrorDelay
+                : MCConfig.autoContinueVerifyDelay
+            let projectID = project.id
+            let work = DispatchWorkItem { [weak self] in
+                self?.fireAutoContinue(projectID: projectID, fingerprint: fingerprint)
+            }
+            autoContinueWorkItems[projectID] = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+            writeAutoContinueCrumb(
+                String(
+                    format: "schedule %.0fs → %@ attempt=%d err=%@",
+                    delay,
+                    projectID,
+                    attempts + 1,
+                    TranscriptPreviewReader.abbreviate(project.activity.alertMessage ?? "", limit: 64)
+                )
+            )
+            NSLog(
+                "[MeoCursor] auto-continue scheduled in %.0fs → %@ (attempt %d)",
+                delay,
+                projectID,
+                attempts + 1
+            )
+        }
+    }
+
+    private func fireAutoContinue(projectID: String, fingerprint: String) {
+        assert(Thread.isMainThread)
+        autoContinueWorkItems[projectID] = nil
+
+        guard Preferences.autoContinueOnError else { return }
+        guard let project = snapshot.projects.first(where: { $0.id == projectID }),
+              project.activity.isAlert else {
+            autoContinueDoneFingerprints.insert(fingerprint)
+            writeAutoContinueCrumb("skip \(projectID) (cleared before send)")
+            NSLog("[MeoCursor] auto-continue skipped (cleared): %@", projectID)
+            return
+        }
+        guard autoContinueFingerprint(for: project) == fingerprint else {
+            writeAutoContinueCrumb("skip \(projectID) (error changed)")
+            NSLog("[MeoCursor] auto-continue skipped (error changed): %@", projectID)
+            return
+        }
+        if autoContinueDoneFingerprints.contains(fingerprint) { return }
+
+        let nextAttempt = (autoContinueAttempts[fingerprint] ?? 0) + 1
+        autoContinueAttempts[fingerprint] = nextAttempt
+
+        // Connection-failed chats: do NOT Escape (can dismiss the composer).
+        // Longer settle so MeoCursor floating HUD does not eat ⌘V / Return.
+        let options = CursorWindowFocuser.SendOptions(
+            dismissFirst: false,
+            selectAllBeforePaste: true,
+            raiseSettle: 0.55
+        )
+
+        writeAutoContinueCrumb("send 「\(MCConfig.autoContinuePrompt)」 → \(projectID) #\(nextAttempt)")
+        NSLog(
+            "[MeoCursor] auto-continue send 「%@」 → %@ (#%d)",
+            MCConfig.autoContinuePrompt,
+            projectID,
+            nextAttempt
+        )
+
+        if let err = sendPrompt(MCConfig.autoContinuePrompt, to: projectID, options: options) {
+            writeAutoContinueCrumb("focus-fail \(projectID): \(err)")
+            NSLog("[MeoCursor] auto-continue failed: %@", err)
+            if err.contains("辅助功能") {
+                AccessibilityPermission.forceGuideAfterDeniedSend()
+            }
+            var snap = snapshot
+            snap.errorMessage = "自动「继续」失败：\(err)"
+            snapshot = snap
+            onChange?(snap)
+            // Reschedule while still alerting (attempts already incremented).
+            reconcileAutoContinue(for: snapshot)
+            return
+        }
+
+        autoContinuePendingVerify.insert(fingerprint)
+        // Focus looked OK, but paste/send is async — verify the alert actually cleared.
+        DispatchQueue.main.asyncAfter(deadline: .now() + MCConfig.autoContinueVerifyDelay) { [weak self] in
+            self?.verifyAutoContinue(projectID: projectID, fingerprint: fingerprint)
+        }
+    }
+
+    private func verifyAutoContinue(projectID: String, fingerprint: String) {
+        assert(Thread.isMainThread)
+        autoContinuePendingVerify.remove(fingerprint)
+        guard let project = snapshot.projects.first(where: { $0.id == projectID }) else {
+            autoContinueDoneFingerprints.insert(fingerprint)
+            return
+        }
+        if !project.activity.isAlert || autoContinueFingerprint(for: project) != fingerprint {
+            autoContinueDoneFingerprints.insert(fingerprint)
+            writeAutoContinueCrumb("verified-ok \(projectID)")
+            NSLog("[MeoCursor] auto-continue verified (alert cleared): %@", projectID)
+            return
+        }
+
+        let attempts = autoContinueAttempts[fingerprint] ?? 0
+        writeAutoContinueCrumb("still-alert \(projectID) after #\(attempts) — will retry")
+        NSLog("[MeoCursor] auto-continue still alerting %@ — retry", projectID)
+        if attempts >= MCConfig.autoContinueMaxAttempts {
+            autoContinueDoneFingerprints.insert(fingerprint)
+            var snap = snapshot
+            snap.errorMessage = "自动「继续」未生效（已重试 \(attempts) 次）：\(projectID)"
+            snapshot = snap
+            onChange?(snap)
+            return
+        }
+        // Allow reconcile to schedule another attempt.
+        reconcileAutoContinue(for: snapshot)
+    }
+
+    private func autoContinueFingerprint(for project: CursorProject) -> String {
+        let msg = project.activity.alertMessage ?? ""
+        let t = project.lastActivityAt.map { String(Int($0.timeIntervalSince1970)) } ?? "0"
+        return "\(project.id)|\(t)|\(msg)"
+    }
+
+    private func cancelAllAutoContinue() {
+        for (_, work) in autoContinueWorkItems {
+            work.cancel()
+        }
+        autoContinueWorkItems.removeAll(keepingCapacity: true)
+        autoContinuePendingVerify.removeAll(keepingCapacity: true)
+    }
+
+    private func writeAutoContinueCrumb(_ line: String) {
+        let stamp = ISO8601DateFormatter().string(from: Date())
+        let body = "\(stamp)  \(line)\n"
+        let url = URL(fileURLWithPath: "/tmp/meocursor-auto-continue.txt")
+        if let handle = try? FileHandle(forWritingTo: url) {
+            defer { try? handle.close() }
+            try? handle.seekToEnd()
+            if let data = body.data(using: .utf8) {
+                try? handle.write(contentsOf: data)
+            }
+        } else {
+            try? body.write(to: url, atomically: true, encoding: .utf8)
+        }
+        NSLog("[MeoCursor] auto-continue %@", line)
     }
 }

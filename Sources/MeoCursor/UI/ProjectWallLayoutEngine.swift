@@ -177,24 +177,21 @@ enum ProjectWallLayoutEngine {
         let headerH: CGFloat = 22
         let rowH = density.boardRowHeight
         let rowGap = density.listGap
-        let inner = max(0, width - inset * 2 - colGap * 2)
-        let colW = inner / 3
 
-        let groups: [(String, [CursorProject])] = [
-            ("忙碌", projects.filter { if case .busy = $0.activity { return true }; return false }),
-            ("刚停", projects.filter { $0.activity == .stale }),
-            ("空闲", projects.filter { $0.activity == .idle }),
-        ]
+        let groups = activityGroups(projects)
+        let colCount = CGFloat(max(groups.count, 1))
+        let usable = max(0, width - inset * 2 - colGap * (colCount - 1))
+        let dynamicColW = usable / colCount
 
         var headers: [HeaderFrame] = []
         var items: [ItemFrame] = []
         var maxY: CGFloat = 8
 
         for (col, group) in groups.enumerated() {
-            let x = inset + CGFloat(col) * (colW + colGap)
+            let x = inset + CGFloat(col) * (dynamicColW + colGap)
             headers.append(HeaderFrame(
                 title: "\(group.0) \(group.1.count)",
-                frame: CGRect(x: x, y: 8, width: colW, height: headerH)
+                frame: CGRect(x: x, y: 8, width: dynamicColW, height: headerH)
             ))
             var y = 8 + headerH + 4
             if group.1.isEmpty {
@@ -204,7 +201,7 @@ enum ProjectWallLayoutEngine {
             for p in group.1 {
                 items.append(ItemFrame(
                     projectID: p.id,
-                    frame: CGRect(x: x, y: y, width: colW, height: rowH)
+                    frame: CGRect(x: x, y: y, width: dynamicColW, height: rowH)
                 ))
                 y += rowH + rowGap
             }
@@ -228,11 +225,7 @@ enum ProjectWallLayoutEngine {
         let headerH: CGFloat = 22
         let rowH = density.boardRowHeight
         let gap = density.listGap
-        let groups: [(String, [CursorProject])] = [
-            ("忙碌", projects.filter { if case .busy = $0.activity { return true }; return false }),
-            ("刚停", projects.filter { $0.activity == .stale }),
-            ("空闲", projects.filter { $0.activity == .idle }),
-        ]
+        let groups = activityGroups(projects)
 
         var headers: [HeaderFrame] = []
         var items: [ItemFrame] = []
@@ -265,10 +258,30 @@ enum ProjectWallLayoutEngine {
 
     private static func activityRank(_ activity: ProjectActivity) -> Int {
         switch activity {
-        case .busy: return 0
-        case .stale: return 1
-        case .idle: return 2
+        case .alert: return 0
+        case .busy: return 1
+        case .stale: return 2
+        case .idle: return 3
         }
+    }
+
+    /// Keep 忙碌/刚停/空闲 columns; prepend 异常 only when at least one project failed.
+    private static func activityGroups(_ projects: [CursorProject]) -> [(String, [CursorProject])] {
+        let alerts = projects.filter(\.activity.isAlert)
+        let busy = projects.filter {
+            if case .busy = $0.activity { return true }
+            return false
+        }
+        let stale = projects.filter { $0.activity == .stale }
+        let idle = projects.filter { $0.activity == .idle }
+        var groups: [(String, [CursorProject])] = []
+        if !alerts.isEmpty {
+            groups.append(("异常", alerts))
+        }
+        groups.append(("忙碌", busy))
+        groups.append(("刚停", stale))
+        groups.append(("空闲", idle))
+        return groups
     }
 }
 

@@ -266,6 +266,7 @@ final class TranscriptIndexer {
                     modifiedAt: entry.mtime,
                     turnStatus: turnStatus,
                     endedStatus: tail.endedStatus,
+                    endedError: tail.endedError,
                     lastLineKind: tail.lastLineKind,
                     projectCurrentlyOpen: openLabels.contains(label)
                 )

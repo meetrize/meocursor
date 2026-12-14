@@ -80,6 +80,13 @@ enum FusionEngine {
                     reasonTag = newestStreaming ? "stream" : "growth"
                 }
                 activity = .busy(reason: reason)
+            } else if let newest, newest.endedWithError, confirmedEnded {
+                // Cursor writes: {"type":"turn_ended","status":"error","error":"…"}
+                // UI copy like "Connection failed…" maps here via status=error.
+                let raw = newest.endedError?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let message = raw.isEmpty ? "对话异常结束" : raw
+                activity = .alert(message: message)
+                reasonTag = "alert-error"
             } else if newestEndedRecently || (recentWrite && confirmedEnded) {
                 activity = .stale
                 reasonTag = "stale-ended"
@@ -179,9 +186,10 @@ enum FusionEngine {
 
     private static func rank(_ activity: ProjectActivity) -> Int {
         switch activity {
-        case .busy: return 0
-        case .stale: return 1
-        case .idle: return 2
+        case .alert: return 0
+        case .busy: return 1
+        case .stale: return 2
+        case .idle: return 3
         }
     }
 }

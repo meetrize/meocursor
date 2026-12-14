@@ -6,17 +6,41 @@ import AppKit
 /// start a window drag via `isMovableByWindowBackground`.
 class ProjectClickableView: NSView {
     var onClick: (() -> Void)?
+    var onContinue: (() -> Void)?
 
     override var mouseDownCanMoveWindow: Bool { false }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard !isHidden, alphaValue > 0.01, frame.contains(point) else { return nil }
+        // Prefer NSControl subviews (e.g. 「继续」) so the cell click does not swallow them.
+        let local = convert(point, from: superview)
+        if let control = deepHitControl(in: self, localInSelf: local) {
+            return control
+        }
         return self
     }
 
     override func mouseDown(with event: NSEvent) { onClick?() }
 
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+
+    @objc fileprivate func continueTapped() {
+        onContinue?()
+    }
+
+    private func deepHitControl(in view: NSView, localInSelf: NSPoint) -> NSControl? {
+        for sub in view.subviews.reversed() {
+            let frameInSelf = convert(sub.bounds, from: sub)
+            guard frameInSelf.contains(localInSelf) else { continue }
+            if let control = sub as? NSControl, control.isEnabled, !control.isHidden {
+                return control
+            }
+            if let nested = deepHitControl(in: sub, localInSelf: localInSelf) {
+                return nested
+            }
+        }
+        return nil
+    }
 }
 
 // MARK: - List / board row (full-width bar)
@@ -26,10 +50,12 @@ final class ProjectListItemView: ProjectClickableView {
     private let statusLabel = NSTextField(labelWithString: "")
     private let metaLabel = NSTextField(labelWithString: "")
     private let statusMark = BusyStatusView()
+    private let continueButton: NSButton
     private let stack = NSStackView()
     private var compact = false
 
     override init(frame frameRect: NSRect) {
+        continueButton = NSButton(title: "继续", target: nil, action: nil)
         super.init(frame: frameRect)
         wantsLayer = true
         layer?.backgroundColor = Theme.panel.cgColor
@@ -45,7 +71,15 @@ final class ProjectListItemView: ProjectClickableView {
         metaLabel.textColor = Theme.secondaryText
         metaLabel.lineBreakMode = .byTruncatingTail
 
-        let top = NSStackView(views: [nameLabel, NSView(), statusMark, statusLabel])
+        continueButton.bezelStyle = .rounded
+        continueButton.controlSize = .small
+        continueButton.font = Theme.monoFont(size: 11)
+        continueButton.toolTip = "向该项目的 Cursor 对话框发送「继续」"
+        continueButton.target = self
+        continueButton.action = #selector(continueTapped)
+        continueButton.setContentHuggingPriority(.required, for: .horizontal)
+
+        let top = NSStackView(views: [nameLabel, NSView(), continueButton, statusMark, statusLabel])
         top.orientation = .horizontal
         top.alignment = .centerY
         top.spacing = 8
@@ -77,16 +111,18 @@ final class ProjectListItemView: ProjectClickableView {
         statusLabel.stringValue = project.activity.shortLabel
         statusLabel.textColor = Theme.activityColor(project.activity)
         statusLabel.isHidden = strip
+        continueButton.isHidden = strip
+        if project.activity.isAlert {
+            continueButton.contentTintColor = Theme.alert
+        } else {
+            continueButton.contentTintColor = nil
+        }
         metaLabel.isHidden = compact || strip
         metaLabel.stringValue = metaLine(project)
-        let noteTip = Preferences.projectNote(for: project.id).map { "\n备注：\($0)" } ?? ""
-        toolTip = "点击切换到 Cursor 窗口「\(project.label)」\(noteTip)\n右键可编辑备注"
+        toolTip = projectTooltip(project)
 
         statusMark.apply(activity: project.activity)
-
-        layer?.cornerRadius = strip ? 4 : 6
-        layer?.borderColor = selected ? Theme.busy.withAlphaComponent(0.7).cgColor : Theme.divider.cgColor
-        layer?.borderWidth = selected ? 1.5 : 1
+        applyChrome(for: project.activity, selected: selected, corner: strip ? 4 : 6)
 
         // Tighten horizontal padding in ~100pt strip.
         for c in constraints where c.firstAttribute == .leading && c.firstItem as? NSView == stack {
@@ -106,9 +142,11 @@ final class ProjectCardItemView: ProjectClickableView {
     private let statusLabel = NSTextField(labelWithString: "")
     private let metaLabel = NSTextField(labelWithString: "")
     private let statusMark = BusyStatusView()
+    private let continueButton: NSButton
     private let glyphBox = NSView()
 
     override init(frame frameRect: NSRect) {
+        continueButton = NSButton(title: "继续", target: nil, action: nil)
         super.init(frame: frameRect)
         wantsLayer = true
         layer?.backgroundColor = Theme.panel.cgColor
@@ -135,7 +173,15 @@ final class ProjectCardItemView: ProjectClickableView {
         metaLabel.textColor = Theme.secondaryText
         metaLabel.lineBreakMode = .byTruncatingTail
 
-        let titleRow = NSStackView(views: [nameLabel, NSView(), statusMark, statusLabel])
+        continueButton.bezelStyle = .rounded
+        continueButton.controlSize = .small
+        continueButton.font = Theme.monoFont(size: 11)
+        continueButton.toolTip = "向该项目的 Cursor 对话框发送「继续」"
+        continueButton.target = self
+        continueButton.action = #selector(continueTapped)
+        continueButton.setContentHuggingPriority(.required, for: .horizontal)
+
+        let titleRow = NSStackView(views: [nameLabel, NSView(), continueButton, statusMark, statusLabel])
         titleRow.orientation = .horizontal
         titleRow.alignment = .centerY
         titleRow.spacing = 6
@@ -177,16 +223,14 @@ final class ProjectCardItemView: ProjectClickableView {
         statusLabel.stringValue = project.activity.shortLabel
         statusLabel.textColor = Theme.activityColor(project.activity)
         metaLabel.stringValue = metaLine(project)
-        let noteTip = Preferences.projectNote(for: project.id).map { "\n备注：\($0)" } ?? ""
-        toolTip = "点击切换到 Cursor 窗口「\(project.label)」\(noteTip)\n右键可编辑备注"
+        toolTip = projectTooltip(project)
+        continueButton.contentTintColor = project.activity.isAlert ? Theme.alert : nil
 
         let color = Theme.activityColor(project.activity)
         glyphBox.layer?.backgroundColor = color.withAlphaComponent(0.12).cgColor
         glyph.textColor = color
         statusMark.apply(activity: project.activity)
-
-        layer?.borderColor = selected ? Theme.busy.withAlphaComponent(0.7).cgColor : Theme.divider.cgColor
-        layer?.borderWidth = selected ? 1.5 : 1
+        applyChrome(for: project.activity, selected: selected, corner: 8)
     }
 }
 
@@ -197,10 +241,12 @@ final class ProjectIconItemView: ProjectClickableView {
     private let glyph = NSTextField(labelWithString: "")
     private let nameLabel = NSTextField(labelWithString: "")
     private let statusMark = BusyStatusView()
+    private let continueButton: NSButton
     private var tileBottomToName: NSLayoutConstraint!
     private var tileBottomToSelf: NSLayoutConstraint!
 
     override init(frame frameRect: NSRect) {
+        continueButton = NSButton(title: "续", target: nil, action: nil)
         super.init(frame: frameRect)
         wantsLayer = true
 
@@ -220,6 +266,15 @@ final class ProjectIconItemView: ProjectClickableView {
 
         statusMark.translatesAutoresizingMaskIntoConstraints = false
         tile.addSubview(statusMark)
+
+        continueButton.bezelStyle = .rounded
+        continueButton.controlSize = .mini
+        continueButton.font = Theme.monoFont(size: 9)
+        continueButton.toolTip = "向该项目的 Cursor 对话框发送「继续」"
+        continueButton.target = self
+        continueButton.action = #selector(continueTapped)
+        continueButton.translatesAutoresizingMaskIntoConstraints = false
+        tile.addSubview(continueButton)
 
         nameLabel.font = Theme.monoFont(size: 11)
         nameLabel.textColor = Theme.secondaryText
@@ -250,6 +305,9 @@ final class ProjectIconItemView: ProjectClickableView {
             statusMark.widthAnchor.constraint(equalToConstant: 12),
             statusMark.heightAnchor.constraint(equalToConstant: 12),
 
+            continueButton.leadingAnchor.constraint(equalTo: tile.leadingAnchor, constant: 4),
+            continueButton.bottomAnchor.constraint(equalTo: tile.bottomAnchor, constant: -4),
+
             nameLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
             nameLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
             nameLabel.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -266,18 +324,26 @@ final class ProjectIconItemView: ProjectClickableView {
         nameLabel.isHidden = hideName
         tileBottomToName.isActive = !hideName
         tileBottomToSelf.isActive = hideName
-        let noteTip = Preferences.projectNote(for: project.id).map { " · \($0)" } ?? ""
-        toolTip = "\(project.label)\(noteTip) · \(project.activity.shortLabel)\n点击切换到 Cursor\n右键可编辑备注"
+        toolTip = projectTooltip(project, compact: true)
+        continueButton.isHidden = hideName || tileSize < 56
+        continueButton.contentTintColor = project.activity.isAlert ? Theme.alert : nil
 
         let color = Theme.activityColor(project.activity)
         glyph.textColor = color
-        tile.layer?.backgroundColor = Theme.panel.cgColor
         tile.layer?.cornerRadius = hideName ? 8 : 12
-
         statusMark.apply(activity: project.activity)
 
-        tile.layer?.borderColor = selected ? Theme.busy.withAlphaComponent(0.75).cgColor : Theme.divider.cgColor
-        tile.layer?.borderWidth = selected ? 2 : 1
+        if project.activity.isAlert {
+            tile.layer?.backgroundColor = Theme.alert.withAlphaComponent(0.08).cgColor
+            tile.layer?.borderColor = Theme.alert.withAlphaComponent(selected ? 0.95 : 0.75).cgColor
+            tile.layer?.borderWidth = selected ? 2 : 1.5
+        } else {
+            tile.layer?.backgroundColor = Theme.panel.cgColor
+            tile.layer?.borderColor = selected
+                ? Theme.busy.withAlphaComponent(0.75).cgColor
+                : Theme.divider.cgColor
+            tile.layer?.borderWidth = selected ? 2 : 1
+        }
     }
 }
 
@@ -347,7 +413,7 @@ final class HistoricalProjectItemView: ProjectClickableView {
     }
 }
 
-// MARK: - Shared meta
+// MARK: - Shared meta / chrome
 
 private func metaLine(_ project: CursorProject) -> String {
     let last: String
@@ -356,5 +422,48 @@ private func metaLine(_ project: CursorProject) -> String {
     } else {
         last = "无"
     }
+    if let msg = project.activity.alertMessage, !msg.isEmpty {
+        let short = TranscriptPreviewReader.abbreviate(msg, limit: 36)
+        if Preferences.autoContinueOnError {
+            return "异常 · \(Int(MCConfig.autoContinueOnErrorDelay))s 后「\(MCConfig.autoContinuePrompt)」 · \(short)"
+        }
+        return "异常 · \(short)"
+    }
     return "会话 \(project.sessionCount)  ·  最近 \(last)"
+}
+
+private func projectTooltip(_ project: CursorProject, compact: Bool = false) -> String {
+    let noteTip = Preferences.projectNote(for: project.id).map { compact ? " · \($0)" : "\n备注：\($0)" } ?? ""
+    let alertTip: String = {
+        guard project.activity.isAlert else { return "" }
+        let msg = project.activity.alertMessage ?? ""
+        let detail = msg.isEmpty ? "" : (compact ? "：\(msg)" : "：\(msg)")
+        let auto = Preferences.autoContinueOnError
+            ? (compact
+                ? " · \(Int(MCConfig.autoContinueOnErrorDelay))s 后自动「\(MCConfig.autoContinuePrompt)」"
+                : "\n约 \(Int(MCConfig.autoContinueOnErrorDelay)) 秒后将自动发送「\(MCConfig.autoContinuePrompt)」")
+            : ""
+        return compact ? " · 异常\(detail)\(auto)" : "\n异常\(detail)\(auto)"
+    }()
+    if compact {
+        return "\(project.label)\(noteTip)\(alertTip) · \(project.activity.shortLabel)\n点击切换到 Cursor\n右键可编辑备注"
+    }
+    return "点击切换到 Cursor 窗口「\(project.label)」\(noteTip)\(alertTip)\n右键可编辑备注"
+}
+
+private extension ProjectClickableView {
+    func applyChrome(for activity: ProjectActivity, selected: Bool, corner: CGFloat) {
+        layer?.cornerRadius = corner
+        if activity.isAlert {
+            layer?.backgroundColor = Theme.alert.withAlphaComponent(0.07).cgColor
+            layer?.borderColor = Theme.alert.withAlphaComponent(selected ? 0.95 : 0.7).cgColor
+            layer?.borderWidth = selected ? 2 : 1.5
+        } else {
+            layer?.backgroundColor = Theme.panel.cgColor
+            layer?.borderColor = selected
+                ? Theme.busy.withAlphaComponent(0.7).cgColor
+                : Theme.divider.cgColor
+            layer?.borderWidth = selected ? 1.5 : 1
+        }
+    }
 }
