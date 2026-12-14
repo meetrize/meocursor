@@ -344,6 +344,27 @@ final class PortalViewModel {
 
     // MARK: - Scan
 
+    /// Drop process-scanner ghosts that no longer have a Cursor window (closed / Cmd+Q race).
+    private func reconcileOpenProjects(_ process: WorkspaceProcessSnapshot) -> WorkspaceProcessSnapshot {
+        guard process.cursorProcessDetected else { return process }
+        let candidates = Set(process.rolesByLabel.keys)
+        guard let confirmed = CursorWindowFocuser.openLabelsConfirmedByWindows(candidates: candidates) else {
+            return process
+        }
+        if confirmed == candidates { return process }
+        let roles = process.rolesByLabel.filter { confirmed.contains($0.key) }
+        NSLog(
+            "[MeoCursor] window-reconcile open %d → %d (%@)",
+            candidates.count,
+            confirmed.count,
+            confirmed.sorted().joined(separator: ",")
+        )
+        return WorkspaceProcessSnapshot(
+            rolesByLabel: roles,
+            cursorProcessDetected: true
+        )
+    }
+
     private func scanNow() {
         workQueue.async { [weak self] in
             guard let self else { return }
@@ -382,7 +403,7 @@ final class PortalViewModel {
         let showClosed = Preferences.showClosedProjectSessions
         let now = clock.now()
 
-        let process = ProcessScanner.snapshot()
+        let process = reconcileOpenProjects(ProcessScanner.snapshot())
         let openLabels = Set(process.rolesByLabel.keys)
         let transcripts = indexer.snapshot(openLabels: openLabels, now: now)
         var fused = FusionEngine.fuse(

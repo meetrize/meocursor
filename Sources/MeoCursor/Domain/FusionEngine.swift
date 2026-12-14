@@ -149,10 +149,17 @@ enum FusionEngine {
             presence = .running(projects: projects.count)
         }
 
-        let historical = RecentProjectsReader.historicalProjects(
-            excludingOpenLabels: openLabels,
-            limit: MCConfig.maxHistoricalProjects
-        )
+        // After Cmd+Q the list should be empty — don't keep「历史项目」ghost cards
+        // while Cursor itself is gone. Historical reopen is available again once Cursor runs.
+        let historical: [HistoricalProject]
+        if process.cursorProcessDetected {
+            historical = RecentProjectsReader.historicalProjects(
+                excludingOpenLabels: openLabels,
+                limit: MCConfig.maxHistoricalProjects
+            )
+        } else {
+            historical = []
+        }
 
         writeSignalCrumb(signalLines)
 

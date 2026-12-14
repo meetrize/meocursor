@@ -254,6 +254,34 @@ enum CursorWindowFocuser {
         up.post(tap: .cghidEventTap)
     }
 
+    // MARK: - Open-window confirmation
+
+    /// Intersect process-scanner labels with live Cursor window titles.
+    /// - `nil`: AX unavailable / titles unreadable — keep process-based open set.
+    /// - empty: Cursor has no matching workspace windows (treat as no open projects).
+    static func openLabelsConfirmedByWindows(candidates: Set<String>) -> Set<String>? {
+        guard !candidates.isEmpty else { return [] }
+        guard AccessibilityPermission.isTrusted() else { return nil }
+        guard let app = cursorApplication() else { return [] }
+        let appElement = AXUIElementCreateApplication(app.processIdentifier)
+        guard let windows = copyWindows(appElement) else { return nil }
+
+        let titles = windows.compactMap { copyTitle($0)?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        // Electron sometimes exposes windows with blank titles — don't wipe the list.
+        if titles.isEmpty {
+            return windows.isEmpty ? [] : nil
+        }
+
+        var confirmed = Set<String>()
+        for label in candidates {
+            if titles.contains(where: { matchScore(title: $0, label: label) != nil }) {
+                confirmed.insert(label)
+            }
+        }
+        return confirmed
+    }
+
     // MARK: - Match
 
     /// Cursor/VS Code titles are often `file — workspace — Cursor` (folder mid/end),

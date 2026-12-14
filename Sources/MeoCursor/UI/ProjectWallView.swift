@@ -11,6 +11,8 @@ final class ProjectWallView: NSView {
     var onOpenHistoricalProject: ((HistoricalProject) -> Void)?
     /// Fired after a note is saved/cleared so Bridge can republish snapshot.
     var onProjectNoteChanged: (() -> Void)?
+    /// Fired when the「自动继续」switch changes (Preferences already updated).
+    var onAutoContinuePreferenceChanged: (() -> Void)?
 
     private static let compactChromeWidth: CGFloat = 340
     /// Switch segmented tabs to a single layout popup (~100–180pt).
@@ -27,10 +29,11 @@ final class ProjectWallView: NSView {
         case micro
     }
 
-    private let titleLabel = NSTextField(labelWithString: "项目")
     private let layoutControl = NSSegmentedControl()
     private let layoutPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let densityButton = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let autoContinueLabel = NSTextField(labelWithString: "自动继续")
+    private let autoContinueSwitch = NSSwitch()
     private let scroll = NSScrollView()
     private let document = FlippedClipView()
     private let emptyLabel = NSTextField(wrappingLabelWithString: "")
@@ -54,10 +57,6 @@ final class ProjectWallView: NSView {
         super.init(frame: frameRect)
         wantsLayer = true
         layer?.backgroundColor = Theme.background.cgColor
-
-        titleLabel.font = Theme.monoFont(size: 11)
-        titleLabel.textColor = Theme.secondaryText
-        addSubview(titleLabel)
 
         layoutControl.segmentCount = ProjectWallLayout.allCases.count
         for (i, mode) in ProjectWallLayout.allCases.enumerated() {
@@ -100,6 +99,17 @@ final class ProjectWallView: NSView {
         densityButton.toolTip = "显示密度"
         addSubview(densityButton)
 
+        autoContinueLabel.font = Theme.monoFont(size: 11)
+        autoContinueLabel.textColor = Theme.secondaryText
+        autoContinueLabel.toolTip = "开启后：对话失败时自动向该窗口发送「继续」（开发用）"
+        addSubview(autoContinueLabel)
+
+        autoContinueSwitch.state = Preferences.autoContinueOnError ? .on : .off
+        autoContinueSwitch.target = self
+        autoContinueSwitch.action = #selector(autoContinueToggled(_:))
+        autoContinueSwitch.toolTip = "开启后：对话失败时自动向该窗口发送「继续」（开发用）"
+        addSubview(autoContinueSwitch)
+
         document.wantsLayer = true
         document.layer?.backgroundColor = Theme.background.cgColor
 
@@ -140,13 +150,14 @@ final class ProjectWallView: NSView {
         let chromeH: CGFloat
         switch style {
         case .micro:
-            // ~100pt: only two tiny popups; no title / no segmented control.
+            // ~100pt: layout + density only; hide auto-continue chrome.
             pad = 4
             chromeH = 28
-            titleLabel.isHidden = true
             layoutControl.isHidden = true
             layoutPopup.isHidden = false
             densityButton.isHidden = false
+            autoContinueLabel.isHidden = true
+            autoContinueSwitch.isHidden = true
             densityButton.font = Theme.monoFont(size: 9)
             let btnH: CGFloat = 22
             let layoutW: CGFloat = max(28, floor((bounds.width - pad * 3) * 0.55))
@@ -163,16 +174,26 @@ final class ProjectWallView: NSView {
         case .popup:
             pad = 6
             chromeH = 30
-            titleLabel.isHidden = true
             layoutControl.isHidden = true
             layoutPopup.isHidden = false
             densityButton.isHidden = false
+            autoContinueLabel.isHidden = true
+            autoContinueSwitch.isHidden = false
             densityButton.font = Theme.monoFont(size: 10)
             let btnH: CGFloat = 24
+            let switchSize = autoContinueSwitch.fittingSize
+            let switchW = max(32, switchSize.width)
+            let switchH = max(18, switchSize.height)
             let densityW: CGFloat = 52
             let y = bounds.height - 27
+            autoContinueSwitch.frame = NSRect(
+                x: bounds.width - pad - switchW,
+                y: y + (btnH - switchH) / 2,
+                width: switchW,
+                height: switchH
+            )
             densityButton.frame = NSRect(
-                x: bounds.width - pad - densityW,
+                x: autoContinueSwitch.frame.minX - 6 - densityW,
                 y: y,
                 width: densityW,
                 height: btnH
@@ -187,27 +208,32 @@ final class ProjectWallView: NSView {
         case .iconTabs:
             pad = 8
             chromeH = 48
-            titleLabel.isHidden = false
             layoutControl.isHidden = false
             layoutPopup.isHidden = true
             densityButton.isHidden = false
+            autoContinueLabel.isHidden = true
+            autoContinueSwitch.isHidden = false
             densityButton.font = Theme.monoFont(size: 10)
             let topY = bounds.height - 16
-            titleLabel.font = Theme.monoFont(size: 10)
-            titleLabel.sizeToFit()
-            let titleW = max(24, titleLabel.fittingSize.width)
-            titleLabel.frame = NSRect(x: pad, y: topY - 1, width: titleW, height: 13)
-
+            let switchSize = autoContinueSwitch.fittingSize
+            let switchW = max(32, switchSize.width)
+            let switchH = max(18, switchSize.height)
             let densityW: CGFloat = 48
+            autoContinueSwitch.frame = NSRect(
+                x: bounds.width - pad - switchW,
+                y: topY - 4,
+                width: switchW,
+                height: switchH
+            )
             densityButton.frame = NSRect(
-                x: bounds.width - pad - densityW,
+                x: autoContinueSwitch.frame.minX - 6 - densityW,
                 y: topY - 5,
                 width: densityW,
                 height: 20
             )
 
             let controlY = bounds.height - 42
-            let controlW = max(72, bounds.width - pad * 2)
+            let controlW = max(72, densityButton.frame.minX - pad - 6)
             layoutControl.frame = NSRect(x: pad, y: controlY, width: controlW, height: 22)
             let segW = max(18, floor((controlW - 4) / CGFloat(layoutControl.segmentCount)))
             for i in 0..<layoutControl.segmentCount {
@@ -217,26 +243,43 @@ final class ProjectWallView: NSView {
         case .regular:
             pad = 16
             chromeH = 36
-            titleLabel.isHidden = false
             layoutControl.isHidden = false
             layoutPopup.isHidden = true
             densityButton.isHidden = false
+            autoContinueLabel.isHidden = false
+            autoContinueSwitch.isHidden = false
             densityButton.font = Theme.monoFont(size: 11)
+            autoContinueLabel.font = Theme.monoFont(size: 11)
             let topY = bounds.height - 30
-            titleLabel.font = Theme.monoFont(size: 11)
-            titleLabel.sizeToFit()
-            let titleW = max(32, titleLabel.fittingSize.width)
-            titleLabel.frame = NSRect(x: pad, y: topY + 2, width: titleW, height: 16)
+
+            let switchSize = autoContinueSwitch.fittingSize
+            let switchW = max(36, switchSize.width)
+            let switchH = max(20, switchSize.height)
+            autoContinueSwitch.frame = NSRect(
+                x: bounds.width - 12 - switchW,
+                y: topY - 1,
+                width: switchW,
+                height: switchH
+            )
+
+            autoContinueLabel.sizeToFit()
+            let labelW = max(48, autoContinueLabel.fittingSize.width)
+            autoContinueLabel.frame = NSRect(
+                x: autoContinueSwitch.frame.minX - 6 - labelW,
+                y: topY + 2,
+                width: labelW,
+                height: 16
+            )
 
             let densityW: CGFloat = 72
             densityButton.frame = NSRect(
-                x: bounds.width - 12 - densityW,
+                x: autoContinueLabel.frame.minX - 10 - densityW,
                 y: topY - 2,
                 width: densityW,
                 height: 24
             )
 
-            let controlX = titleLabel.frame.maxX + 12
+            let controlX = pad
             let controlW = max(160, densityButton.frame.minX - controlX - 8)
             layoutControl.frame = NSRect(x: controlX, y: topY - 2, width: controlW, height: 24)
             let segW = max(40, floor((controlW - 8) / CGFloat(layoutControl.segmentCount)))
@@ -279,6 +322,10 @@ final class ProjectWallView: NSView {
         historicalRows = snapshot.historicalProjects
         selectedID = snapshot.filteredProjectID
         presence = snapshot.presence
+        let wantOn: NSControl.StateValue = Preferences.autoContinueOnError ? .on : .off
+        if autoContinueSwitch.state != wantOn {
+            autoContinueSwitch.state = wantOn
+        }
 
         if rows.isEmpty && historicalRows.isEmpty {
             emptyLabel.isHidden = false
@@ -355,6 +402,12 @@ final class ProjectWallView: NSView {
         let idx = sender.indexOfSelectedItem
         guard idx >= 0, idx < ProjectWallLayout.allCases.count else { return }
         setLayoutMode(ProjectWallLayout.allCases[idx])
+    }
+
+    @objc private func autoContinueToggled(_ sender: NSSwitch) {
+        Preferences.autoContinueOnError = (sender.state == .on)
+        refreshItemContent()
+        onAutoContinuePreferenceChanged?()
     }
 
     @objc private func densityChanged(_ sender: NSPopUpButton) {

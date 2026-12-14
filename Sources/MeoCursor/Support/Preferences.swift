@@ -77,9 +77,10 @@ enum Preferences {
     }
 
     /// When a chat ends with `status: error`, wait then auto-send「继续」into that IDE.
+    /// Default off — enable only while developing / debugging Connection-failed recovery.
     static var autoContinueOnError: Bool {
         get {
-            if defaults.object(forKey: Keys.autoContinueOnError) == nil { return true }
+            if defaults.object(forKey: Keys.autoContinueOnError) == nil { return false }
             return defaults.bool(forKey: Keys.autoContinueOnError)
         }
         set { defaults.set(newValue, forKey: Keys.autoContinueOnError) }

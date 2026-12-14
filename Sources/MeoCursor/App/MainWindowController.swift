@@ -100,6 +100,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             self.bridgeAgent?.publishSnapshot(self.viewModel.snapshot)
             self.statusBar?.apply(self.viewModel.snapshot)
         }
+        root.projects.onAutoContinuePreferenceChanged = { [weak self] in
+            // Preference already written; rescan so pending auto-continue cancels / schedules.
+            self?.viewModel.forceScan()
+        }
         root.activity.onReveal = { [weak self] session in
             self?.viewModel.revealInFinder(session)
         }

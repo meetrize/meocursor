@@ -11,15 +11,24 @@ enum ProcessScanner {
     }
 
     static func snapshot() -> WorkspaceProcessSnapshot {
+        // Cmd+Q can leave orphan Cursor Helper / extension-host processes. Only the
+        // main `Cursor.app/Contents/MacOS/Cursor` binary counts as “Cursor is open”.
+        guard detectMainCursorProcess() else {
+            return WorkspaceProcessSnapshot(rolesByLabel: [:], cursorProcessDetected: false)
+        }
+
         let hits = scanHosts()
         var roles: [String: Set<String>] = [:]
         for hit in hits {
             roles[hit.label, default: []].insert(hit.role)
         }
-        let cursorRunning = !hits.isEmpty || detectAnyCursorProcess()
+        // Real workspace windows always keep a `user` extension-host. Drop labels that
+        // only have leftover agent-exec / retrieval ghosts after the window closed.
+        roles = roles.filter { _, set in set.contains("user") }
+
         return WorkspaceProcessSnapshot(
             rolesByLabel: roles,
-            cursorProcessDetected: cursorRunning
+            cursorProcessDetected: true
         )
     }
 
@@ -47,14 +56,13 @@ enum ProcessScanner {
         return hits
     }
 
-    private static func detectAnyCursorProcess() -> Bool {
+    /// True only when the Cursor IDE main process is alive (not Helper/Renderer/Plugin).
+    private static func detectMainCursorProcess() -> Bool {
         for pid in allPIDs() {
-            let name = processName(pid)
-            if name.localizedCaseInsensitiveContains("Cursor") {
+            let path = processPath(pid)
+            if path.hasSuffix("/Cursor.app/Contents/MacOS/Cursor") {
                 return true
             }
-            let path = processPath(pid)
-            if path.contains("/Cursor.app/") { return true }
         }
         return false
     }
