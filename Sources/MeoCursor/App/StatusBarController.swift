@@ -341,6 +341,14 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
     private static func makeIdleImage() -> NSImage {
         let size = NSSize(width: 18, height: 18)
+        // Asset catalog template (cube + clock), auto-tints with menu bar appearance.
+        if let named = NSImage(named: "StatusBarIcon") {
+            let img = named.copy() as? NSImage ?? named
+            img.size = size
+            img.isTemplate = true
+            return img
+        }
+        // Legacy fallback: app logo scaled down.
         if let logo = Bundle.main.url(forResource: "logo", withExtension: "png")
             .flatMap({ NSImage(contentsOf: $0) }) {
             let img = NSImage(size: size)
