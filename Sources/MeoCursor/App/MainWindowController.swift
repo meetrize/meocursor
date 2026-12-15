@@ -133,6 +133,42 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         bar.onSelectProject = { [weak self] id in
             self?.viewModel.selectProject(id)
         }
+        bar.onContinueProject = { [weak self] id in
+            guard let self else { return }
+            let options = CursorWindowFocuser.SendOptions(
+                dismissFirst: false,
+                selectAllBeforePaste: true,
+                raiseSettle: 0.55
+            )
+            if let err = self.viewModel.sendPrompt(
+                MCConfig.autoContinuePrompt,
+                to: id,
+                options: options
+            ) {
+                var snap = self.viewModel.snapshot
+                snap.errorMessage = err
+                self.applySnapshot(snap)
+            }
+        }
+        bar.onCloseProject = { [weak self] id in
+            guard let self else { return }
+            if let err = self.viewModel.closeProject(id) {
+                var snap = self.viewModel.snapshot
+                snap.errorMessage = err
+                self.applySnapshot(snap)
+            }
+        }
+        bar.onOpenHistoricalProject = { [weak self] project in
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.viewModel.openHistoricalProject(project)
+                if let err = self.viewModel.lastFocusError {
+                    var snap = self.viewModel.snapshot
+                    snap.errorMessage = err
+                    self.applySnapshot(snap)
+                }
+            }
+        }
         bar.onShowPortal = { [weak self] in
             self?.handleReopen()
         }
