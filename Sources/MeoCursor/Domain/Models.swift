@@ -36,6 +36,8 @@ enum ProjectActivity: Equatable {
 enum BusyReason: Equatable {
     case agentExec
     case transcriptGrowing
+    /// `state.vscdb` composerData (Cursor 3.30+ unified Agent primary signal).
+    case composer
     case both
 }
 

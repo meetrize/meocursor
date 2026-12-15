@@ -52,13 +52,14 @@ Cursor SDK 只覆盖「自己程序拉起的 Agent」，管不到 IDE UI 里的 
 |------|-------------|--------|------|
 | 打开的工作区 | `extension-host` 进程 env：`CURSOR_WORKSPACE_LABEL` | ★★★★★ | 项目列表 |
 | Agent 执行中 | 同进程族：`CURSOR_EXTENSION_HOST_ROLE=agent-exec` | ★★★★☆ | Busy 强信号 |
-| 对话 transcript | `~/.cursor/projects/<slug>/agent-transcripts/<uuid>/*.jsonl` | ★★★★☆ | 会话列表 + 活跃度 |
+| 对话 transcript | `~/.cursor/projects/<slug>/agent-transcripts/<uuid>/*.jsonl` | ★★★★☆ | 会话列表 + 活跃度（3.30+ 常滞后） |
 | 本轮结束 | jsonl 末行附近 `{"type":"turn_ended",...}` | ★★★★☆ | Idle / Done |
 | 文件增长 | `mtime` + `size` 变化 | ★★★★☆ | Streaming / Busy |
-| `state.vscdb` / AgentStores | Application Support 内部库 | ★★☆☆☆ | 一期不用（易碎） |
+| `state.vscdb` composerData | `cursorDiskKV` + `composerHeaders` | ★★★★★ | **3.30+ Busy 主信号**（对齐 MeoLaunch） |
+| AgentStores wal 增长 | Application Support 内部库 | ★★★☆☆ | 侧信道 |
 | 窗口截图 OCR | Screen Recording + CGWindow | ★☆☆☆☆ | 一期不做 |
 
-**结论：** 一期采用 **进程扫描 + transcript 文件监视** 双源融合，不做截屏。
+**结论：** 采用 **composerData（主）+ 进程扫描 + transcript/侧信道（回退）** 融合；不做截屏。详见 [`signals.md`](./signals.md)。
 
 ---
 

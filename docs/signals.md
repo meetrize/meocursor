@@ -1,6 +1,6 @@
 # MeoCursor — Cursor 信号备忘
 
-实测日期：2026-10-29（本机 Cursor）；Busy 规则修订 2026-10-30（多信号融合 / MeoLaunch 长间隔）
+实测日期：2026-10-29（本机 Cursor）；Busy 规则修订 2026-10-30（多信号融合 / MeoLaunch 长间隔）；**2026-12-14 对齐 MeoLaunch：Cursor 3.30+ 以 `composerData` 为主信号**
 
 ## 进程（按工作区 label 独立）
 
@@ -19,9 +19,36 @@
 
 ## Busy 判定（落地 · 多信号 OR）
 
-项目卡 Busy = 下列 **任一** 为真（均限定在该 label 的最新 parent session）：
+项目卡 Busy = 下列 **任一** 为真：
 
-### A. Transcript 主信号
+### 0. Composer 主信号（Cursor 3.30+ / unified Agent）
+
+新版对话**常常不再实时写入** `agent-transcripts/*.jsonl`。主信号改为：
+
+```text
+~/Library/Application Support/Cursor/User/globalStorage/state.vscdb
+  cursorDiskKV.composerData:<id>
+  composerHeaders.workspaceId          ← NAL：workspaceIdentifier 常为空
+  ItemTable.workspaceMetadata.entries
+```
+
+只 `json_extract` 结构字段；**不读消息正文**。
+
+| 条件 | 判定 |
+|------|------|
+| `status = completed` | 强制非 Busy（本信号） |
+| `generatingBubbleIds` 非空 | Busy |
+| `isContinuationInProgress` | Busy |
+| `unfinishedRunAt` 存在 **且** checkpoint/lastUpdated ≤ 55s | Busy（`unfinishedRunAt`  alone 不够） |
+| `chatGenerationUUID` + checkpoint 明显新于 lastUpdated | Busy（回合刚开始） |
+| `bubbleId` `status:loading` 且 createdAt ≤ 90s，父 composer 未 completed | Busy（仅当上面皆无时扫） |
+| Busy 消失后 hangover | 约 3s |
+
+项目 label：优先 `workspaceIdentifier.uri.path`；为空时用 `composerHeaders.workspaceId` → metadata / `workspaceStorage/<id>/workspace.json`。
+
+实现：`ComposerActivityReader`；`reason=composer-*` 时走此路径。
+
+### A. Transcript 回退（legacy）
 
 1. 读 jsonl **最后一条完整 JSON**（不要用「尾部 8KB 里是否出现过 `turn_ended`」）
 2. 解析 **顶层** `type` / `role`（禁止对整行做 `"type":"turn_ended"` 子串匹配）
@@ -52,10 +79,16 @@
 - 无父 jsonl 的 session 目录 / 子文件 mtime ≤ 180s
 - `subagents/*.jsonl` 开放回合 / 增长（只参与 Busy，不进 Activity）
 
-### D. 结束态
+### D. 结束态 / 异常（Alert）
 
 - 末行 `turn_ended` 且年龄 < `staleWindow`（8s）→ **STALE**，之后 **IDLE**
 - soft-quiet + 无 agent-exec 支撑 + 超 support 窗 → **IDLE**
+- 末行 `turn_ended` + `status=error`（如 `deadline_exceeded`）：
+  - **不**用文件 mtime 年龄直接升「异常」
+  - 由 `AlertQuietTracker` 统计：本机连续观察到「错误尾 + 无恢复活动」≥ `alertConfirmDelay`（**10s**）才 → **ALERT**
+  - 宽限期内保持 **IDLE**（避免闪「异常」）
+  - 任一恢复信号（composer Busy / transcript 增长 / 侧信道 / agent-exec 支撑）→ 清除静默计时，优先显示 **BUSY**
+  - 换号 / AbortController 类 benign error → 不当异常
 
 ## Transcript 路径
 

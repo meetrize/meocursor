@@ -7,6 +7,8 @@ final class PortalViewModel {
     var onChange: ((PortalSnapshot) -> Void)?
 
     private let indexer = TranscriptIndexer()
+    private let composerReader = ComposerActivityReader()
+    private let alertQuiet = AlertQuietTracker()
     private let clock: Clock
     /// userInitiated: avoid App Nap deferring the Busy pump after overnight idle.
     private let workQueue = DispatchQueue(label: "com.meetrice.meocursor.scan", qos: .userInitiated)
@@ -394,6 +396,8 @@ final class PortalViewModel {
 
         if resetSamplesOnNextScan {
             indexer.resetSamples()
+            composerReader.resetCache()
+            // Keep alertQuiet across manual refresh — observation time must accumulate.
             resetSamplesOnNextScan = false
             NSLog("[MeoCursor] growth baselines reset (manual/wake refresh)")
         }
@@ -406,9 +410,12 @@ final class PortalViewModel {
         let process = reconcileOpenProjects(ProcessScanner.snapshot())
         let openLabels = Set(process.rolesByLabel.keys)
         let transcripts = indexer.snapshot(openLabels: openLabels, now: now)
+        let composer = composerReader.snapshot(now: now)
         var fused = FusionEngine.fuse(
             process: process,
             transcripts: transcripts,
+            composer: composer,
+            alertQuiet: alertQuiet,
             now: now,
             filteredProjectID: filter,
             showClosedSessions: showClosed
@@ -435,6 +442,7 @@ final class PortalViewModel {
         let crumb = URL(fileURLWithPath: "/tmp/meocursor-last-scan.txt")
         let body = line
             + "\nbusyLabels=\(busyLabels.isEmpty ? "-" : busyLabels)"
+            + "\ncomposer=\(composer.busyLabels.sorted().joined(separator: ","))"
             + "\nprojects=\(fused.projects.map { "\($0.label):\($0.activity.shortLabel)" }.joined(separator: ","))"
             + "\ngrowth=\(transcripts.growingLabels.sorted().joined(separator: ","))"
             + "\nexec=\(process.rolesByLabel.keys.sorted().filter { process.rolesByLabel[$0]?.contains("agent-exec") == true }.joined(separator: ","))"

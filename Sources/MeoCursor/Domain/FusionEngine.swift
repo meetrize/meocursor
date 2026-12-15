@@ -4,20 +4,41 @@ enum FusionEngine {
     static func fuse(
         process: WorkspaceProcessSnapshot,
         transcripts: TranscriptIndexSnapshot,
+        composer: ComposerActivityReader.Snapshot,
+        alertQuiet: AlertQuietTracker,
         now: Date,
         filteredProjectID: String?,
         showClosedSessions: Bool
     ) -> PortalSnapshot {
-        let openLabels = Set(process.rolesByLabel.keys)
+        // Prefer process-env casing; promote composer-busy labels when env scan missed them
+        // (only while Cursor itself is running — avoid ghost cards after Quit).
+        var displayByLower: [String: String] = [:]
+        for label in process.rolesByLabel.keys {
+            displayByLower[label.lowercased()] = label
+        }
+        if process.cursorProcessDetected {
+            for lower in composer.busyLabels where displayByLower[lower] == nil {
+                displayByLower[lower] = lower
+            }
+        }
+
+        let openLabels = Set(displayByLower.values)
+        var seenLowers = Set<String>()
         var projects: [CursorProject] = []
         var signalLines: [String] = []
 
         // Independent per-project fusion — never share Busy across labels.
         for label in openLabels.sorted() {
-            let roles = process.rolesByLabel[label] ?? []
+            let lower = label.lowercased()
+            seenLowers.insert(lower)
+            let roles = process.rolesByLabel[label]
+                ?? process.rolesByLabel.first(where: { $0.key.lowercased() == lower })?.value
+                ?? []
             let hasAgentExec = roles.contains("agent-exec")
             let hasUserHost = roles.contains("user")
-            let labelSessions = transcripts.sessionsByLabel[label] ?? []
+            let labelSessions = transcripts.sessionsByLabel[label]
+                ?? transcripts.sessionsByLabel.first(where: { $0.key.lowercased() == lower })?.value
+                ?? []
             let lastActivity = labelSessions.map(\.modifiedAt).max()
 
             // Prefer the newest session for Busy — older abandoned chats without
@@ -32,6 +53,7 @@ enum FusionEngine {
             // Growth / side labels are already gated in TranscriptIndexer so that
             // soft-quiet assistant tails + idle background terminals do not stick Busy.
             let sideOrGrowthBusy = transcripts.growingLabels.contains(label)
+                || transcripts.growingLabels.contains(where: { $0.lowercased() == lower })
 
             // agent-exec is always alive for open workspaces — never Busy alone.
             // Combine with a recent *non-ended* newest transcript:
@@ -59,6 +81,17 @@ enum FusionEngine {
             // only when growth already flagged (avoid perpetual Busy on empty projects).
             let emptyProjectWarmup = labelSessions.isEmpty && sideOrGrowthBusy
 
+            // Cursor 3.30+ primary: composerData (transcript often stale for days).
+            let composerBusy = composer.busyLabels.contains(lower)
+            let composerInfo = composer.infos[lower]
+
+            let recoveryBusy =
+                composerBusy
+                || newestStreaming
+                || sideOrGrowthBusy
+                || agentExecSupportBusy
+                || emptyProjectWarmup
+
             let newestEndedRecently: Bool = {
                 guard let newest, newest.turnStatus == .ended else { return false }
                 return newestAge < MCConfig.staleWindow
@@ -67,26 +100,32 @@ enum FusionEngine {
 
             let activity: ProjectActivity
             var reasonTag = "idle"
-            if newestStreaming || sideOrGrowthBusy || agentExecSupportBusy || emptyProjectWarmup {
-                let reason: BusyReason
-                if (newestStreaming || sideOrGrowthBusy) && hasAgentExec {
-                    reason = .both
+            if recoveryBusy {
+                alertQuiet.clear(label: label)
+                if composerBusy {
+                    let reason: BusyReason =
+                        (newestStreaming || sideOrGrowthBusy || agentExecSupportBusy)
+                        ? .both
+                        : .composer
+                    reasonTag = composerInfo?.reason ?? "composer"
+                    activity = .busy(reason: reason)
+                } else if (newestStreaming || sideOrGrowthBusy) && hasAgentExec {
+                    activity = .busy(reason: .both)
                     reasonTag = newestStreaming ? "stream+exec" : "growth+exec"
                 } else if agentExecSupportBusy && !(newestStreaming || sideOrGrowthBusy) {
-                    reason = .agentExec
+                    activity = .busy(reason: .agentExec)
                     reasonTag = "exec+openTurn"
                 } else {
-                    reason = .transcriptGrowing
+                    activity = .busy(reason: .transcriptGrowing)
                     reasonTag = newestStreaming ? "stream" : "growth"
                 }
-                activity = .busy(reason: reason)
             } else if let newest, newest.endedWithError, confirmedEnded {
                 // Cursor writes: {"type":"turn_ended","status":"error","error":"…"}
-                // UI copy like "Connection failed…" maps here via status=error.
+                // UI copy like "Connection failed…" / deadline_exceeded maps here.
                 let raw = newest.endedError?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 if isBenignTurnEndError(raw) {
+                    alertQuiet.clear(label: label)
                     // Composer cancel / account switch — not a recoverable Connection failed.
-                    // Treat like a normal end so the card does not flash「异常」.
                     if newestEndedRecently || recentWrite {
                         activity = .stale
                         reasonTag = "abort-stale"
@@ -94,35 +133,54 @@ enum FusionEngine {
                         activity = .idle
                         reasonTag = "abort-ignored"
                     }
-                } else if newestAge < MCConfig.alertConfirmDelay {
-                    // Hold the alert until the error has been the tail for a few seconds.
-                    // Short-lived errors (reconnect, swap account) usually get a new turn soon.
-                    activity = .stale
-                    reasonTag = "alert-grace"
                 } else {
-                    let message = raw.isEmpty ? "对话异常结束" : raw
-                    activity = .alert(message: message)
-                    reasonTag = "alert-error"
+                    // Clock = continuous quiet *observed by MeoCursor*, not file mtime.
+                    // Late scans must not instantly flash「异常」for a 15s-old deadline_exceeded
+                    // that account-switch already healed.
+                    let fingerprint = "\(newest.id)|\(raw)"
+                    let quietFor = alertQuiet.noteQuietError(
+                        label: label,
+                        fingerprint: fingerprint,
+                        now: now
+                    )
+                    if quietFor < MCConfig.alertConfirmDelay {
+                        // Brief blip / waiting for auto account-switch — stay Idle.
+                        activity = .idle
+                        reasonTag = "alert-quiet-\(Int(quietFor))s"
+                    } else {
+                        let message = raw.isEmpty ? "对话异常结束" : raw
+                        activity = .alert(message: message)
+                        reasonTag = "alert-error"
+                    }
                 }
-            } else if newestEndedRecently || (recentWrite && confirmedEnded) {
-                activity = .stale
-                reasonTag = "stale-ended"
-            } else if recentWrite && newest?.turnStatus == .idleUnknown {
-                activity = .stale
-                reasonTag = "stale-quiet"
             } else {
-                activity = .idle
-                reasonTag = confirmedEnded ? "idle-ended" : "idle"
+                alertQuiet.clear(label: label)
+                if newestEndedRecently || (recentWrite && confirmedEnded) {
+                    activity = .stale
+                    reasonTag = "stale-ended"
+                } else if recentWrite && newest?.turnStatus == .idleUnknown {
+                    activity = .stale
+                    reasonTag = "stale-quiet"
+                } else {
+                    activity = .idle
+                    reasonTag = confirmedEnded ? "idle-ended" : "idle"
+                }
             }
 
-            let kind = newest.map { "\($0.turnStatus.shortLabel)" } ?? "none"
+            let kind = composerInfo.map(\.kind)
+                ?? newest.map { "\($0.turnStatus.shortLabel)" }
+                ?? "none"
+            let composerAge =
+                composerInfo.map { String(Int($0.ageSeconds)) } ?? "-"
             signalLines.append(
                 "\(label)\t\(activity.shortLabel)\t\(reasonTag)"
                     + "\tage=\(newestAge.isFinite ? String(Int(newestAge)) : "-")s"
+                    + "\tcomposerAge=\(composerAge)s"
                     + "\tturn=\(kind)"
                     + "\texec=\(hasAgentExec ? 1 : 0)"
                     + "\tuser=\(hasUserHost ? 1 : 0)"
                     + "\tgrowth=\(sideOrGrowthBusy ? 1 : 0)"
+                    + "\tcomposer=\(composerBusy ? 1 : 0)"
                     + "\tsessions=\(labelSessions.count)"
                     + "\troles=\(roles.sorted().joined(separator: "+"))"
             )
@@ -138,6 +196,8 @@ enum FusionEngine {
                 )
             )
         }
+
+        alertQuiet.retainOnly(labels: seenLowers)
 
         projects.sort { lhs, rhs in
             let lr = rank(lhs.activity)
@@ -202,7 +262,8 @@ enum FusionEngine {
     }
 
     private static func writeSignalCrumb(_ lines: [String]) {
-        let header = "label\tactivity\treason\tage\tturn\texec\tuser\tgrowth\tsessions\troles\n"
+        let header =
+            "label\tactivity\treason\tage\tcomposerAge\tturn\texec\tuser\tgrowth\tcomposer\tsessions\troles\n"
         let body = lines.isEmpty ? "(no open projects)\n" : lines.joined(separator: "\n") + "\n"
         let url = URL(fileURLWithPath: "/tmp/meocursor-project-signals.txt")
         try? (header + body).write(to: url, atomically: true, encoding: .utf8)

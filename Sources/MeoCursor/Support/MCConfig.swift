@@ -53,17 +53,28 @@ enum MCConfig {
     static let tooltipMaxChars = 1800
     /// Max time to wait for Skill JSON after sending an evolution meta-prompt.
     static let evolutionWaitTimeout: TimeInterval = 10 * 60
-    /// `turn_ended` status=error must stay the newest line this long before the card
-    /// becomes `.alert`. Covers brief cancel / account-switch glitches that clear once
-    /// the next turn starts writing.
-    static let alertConfirmDelay: TimeInterval = 12
-    /// After a project lands on `turn_ended` error, wait this long then auto-send「继续」.
+    /// After MeoCursor continuously observes a `turn_ended` error **with no recovery
+    /// activity** for this long, the card becomes `.alert`. Brief `deadline_exceeded`
+    /// / account-switch blips that resume within this window stay Idle (not「异常」).
+    /// Uses scan-loop observation time — not transcript file mtime age.
+    static let alertConfirmDelay: TimeInterval = 10
+    /// After a project lands on `.alert`, wait this long then auto-send「继续」.
     static let autoContinueOnErrorDelay: TimeInterval = 10
     /// After sending「继续」, wait this long then re-check; if still alerting, retry.
     static let autoContinueVerifyDelay: TimeInterval = 8
     /// Max send attempts per error fingerprint (Connection failed may need a few tries).
     static let autoContinueMaxAttempts = 4
     static let autoContinuePrompt = "继续"
+
+    // MARK: - Composer / state.vscdb (Cursor 3.30+ primary Busy signal)
+
+    /// `composerData` stays Busy only while checkpoint/lastUpdated is this fresh.
+    /// `unfinishedRunAt` often lingers after a turn — never key Busy off its age alone.
+    static let composerActiveWindow: TimeInterval = 55
+    /// Keep Busy briefly after the last composer heartbeat to avoid flicker.
+    static let composerHangover: TimeInterval = 3
+    /// Ignore tool bubbles whose `createdAt` is older than this (stale "loading").
+    static let composerLoadingMaxAge: TimeInterval = 90
 
     static var projectsRoot: URL {
         FileManager.default.homeDirectoryForCurrentUser
@@ -75,6 +86,23 @@ enum MCConfig {
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(
                 "Library/Application Support/Cursor/AgentStores/cursor_agent_stores",
+                isDirectory: true
+            )
+    }
+
+    /// Cursor global state DB (`composerData` / `composerHeaders` / workspace metadata).
+    static var globalStateDB: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(
+                "Library/Application Support/Cursor/User/globalStorage/state.vscdb"
+            )
+    }
+
+    /// Per-workspace folders used when `composerHeaders.workspaceId` has no ItemTable hit.
+    static var workspaceStorageRoot: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(
+                "Library/Application Support/Cursor/User/workspaceStorage",
                 isDirectory: true
             )
     }
