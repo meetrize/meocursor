@@ -81,7 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        if mainWindowController?.displayMode == .toolbar {
+        if mainWindowController?.shouldKeepAliveWithoutWindows == true {
             return false
         }
         return true
@@ -125,6 +125,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mainWindowController?.menuRemoteAccess(sender)
     }
 
+    @objc func menuSettings(_ sender: Any?) {
+        mainWindowController?.menuSettings(sender)
+    }
+
     @objc func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(menuToggleToolbarMode(_:)) {
             mainWindowController?.validateToolbarMenuItem(menuItem)
@@ -145,6 +149,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
             keyEquivalent: ""
         )
+        appMenu.addItem(NSMenuItem.separator())
+        let settingsItem = NSMenuItem(
+            title: "设置…",
+            action: #selector(menuSettings(_:)),
+            keyEquivalent: ","
+        )
+        settingsItem.target = self
+        appMenu.addItem(settingsItem)
         appMenu.addItem(NSMenuItem.separator())
         appMenu.addItem(withTitle: "隐藏 MeoCursor", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         let hideOthers = NSMenuItem(

@@ -153,6 +153,23 @@ enum Preferences {
         set { defaults.set(newValue, forKey: Keys.windowPinnedOnTop) }
     }
 
+    /// Global hotkey that toggles MeoCursor window visibility. Default ⌘⌥1.
+    static var toggleWindowHotkey: KeyChord {
+        get {
+            if let dict = defaults.dictionary(forKey: Keys.toggleWindowHotkey),
+               let chord = KeyChord(dictionary: dict),
+               chord.isUsableGlobalHotkey
+            {
+                return chord
+            }
+            return .defaultToggleWindow
+        }
+        set {
+            defaults.set(newValue.dictionary, forKey: Keys.toggleWindowHotkey)
+            NotificationCenter.default.post(name: .meoHotkeyPrefsChanged, object: nil)
+        }
+    }
+
     /// Show the right column (activity / evolution / composer). Default on.
     static var activityPanelVisible: Bool {
         get {
@@ -324,6 +341,7 @@ enum Preferences {
         static let composerPanelHeight = "meocursor.composerPanelHeight"
         static let evolutionFixedSectionRatio = "meocursor.evolutionFixedSectionRatio"
         static let windowPinnedOnTop = "meocursor.windowPinnedOnTop"
+        static let toggleWindowHotkey = "meocursor.toggleWindowHotkey"
         static let activityPanelVisible = "meocursor.activityPanelVisible"
         static let displayMode = "meocursor.displayMode"
         static let toolbarTransparent = "meocursor.toolbarTransparent"

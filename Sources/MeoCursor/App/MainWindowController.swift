@@ -9,11 +9,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private var statusBar: StatusBarController?
     private var bridgeAgent: BridgeAgent?
     private var remotePanel: RemoteAccessPanelController?
+    private var settingsPanel: SettingsPanelController?
     private var remotePrefsObserver: NSObjectProtocol?
+    private var hotkeyPrefsObserver: NSObjectProtocol?
 
     private(set) var displayMode: DisplayMode = .portal
     private var portalFrameBeforeToolbar: NSRect?
     private var hoverOpaqueWhileTransparent = false
+    /// True after the global hotkey hides UI; keeps the app alive with no visible windows.
+    private(set) var isHiddenByHotkey = false
 
     convenience init() {
         let contentRect = NSRect(x: 0, y: 0, width: 1280, height: 800)
@@ -206,6 +210,61 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             }
             self?.syncBridgeWithPreferences(forceRestart: restart)
         }
+
+        installToggleWindowHotkey()
+        hotkeyPrefsObserver = NotificationCenter.default.addObserver(
+            forName: .meoHotkeyPrefsChanged,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.installToggleWindowHotkey()
+        }
+    }
+
+    /// Keep running when portal/toolbar are ordered out (hotkey hide / toolbar mode).
+    var shouldKeepAliveWithoutWindows: Bool {
+        isHiddenByHotkey || displayMode == .toolbar
+    }
+
+    private func installToggleWindowHotkey() {
+        let center = GlobalHotkeyCenter.shared
+        center.onPressed = { [weak self] in
+            self?.toggleWindowVisibility()
+        }
+        center.register(Preferences.toggleWindowHotkey)
+    }
+
+    /// Global hotkey: hide if visible, show if hidden (portal or toolbar).
+    func toggleWindowVisibility() {
+        if isUICurrentlyVisible {
+            hideUIForHotkey()
+        } else {
+            showUIFromHotkey()
+        }
+    }
+
+    private var isUICurrentlyVisible: Bool {
+        if displayMode == .toolbar {
+            return toolbarPanel?.isVisible == true
+        }
+        guard let window else { return false }
+        return window.isVisible && !window.isMiniaturized
+    }
+
+    private func hideUIForHotkey() {
+        isHiddenByHotkey = true
+        if displayMode == .toolbar {
+            toolbarPanel?.orderOut(nil)
+        } else {
+            window?.orderOut(nil)
+        }
+        debugLog("hotkey hide mode=\(displayMode.rawValue)")
+    }
+
+    private func showUIFromHotkey() {
+        isHiddenByHotkey = false
+        handleReopen()
+        debugLog("hotkey show mode=\(displayMode.rawValue)")
     }
 
     /// Call once from AppDelegate after the run loop is ready.
@@ -270,14 +329,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     /// Dock / app reopen: never leave the user with zero visible UI.
     func handleReopen() {
+        isHiddenByHotkey = false
         if displayMode == .toolbar {
-            if toolbarPanel?.isVisible == true {
-                toolbarPanel?.present()
+            if let panel = toolbarPanel {
+                panel.present()
             } else {
                 NSLog("[MeoCursor] reopen: toolbar missing — restoring portal")
                 exitToolbarMode()
             }
         } else {
+            window?.deminiaturize(nil)
             window?.makeKeyAndOrderFront(nil)
         }
         NSApp.activate(ignoringOtherApps: true)
@@ -344,6 +405,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     func stopMonitoring() {
         persistToolbarFrameIfNeeded()
+        GlobalHotkeyCenter.shared.unregister()
+        GlobalHotkeyCenter.shared.onPressed = nil
         bridgeAgent?.stop()
         bridgeAgent = nil
         statusBar?.remove()
@@ -353,6 +416,20 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             NotificationCenter.default.removeObserver(remotePrefsObserver)
             self.remotePrefsObserver = nil
         }
+        if let hotkeyPrefsObserver {
+            NotificationCenter.default.removeObserver(hotkeyPrefsObserver)
+            self.hotkeyPrefsObserver = nil
+        }
+    }
+
+    func menuSettings(_ sender: Any?) {
+        if settingsPanel == nil {
+            settingsPanel = SettingsPanelController()
+        }
+        settingsPanel?.showWindow(nil)
+        settingsPanel?.window?.center()
+        settingsPanel?.window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     func menuRemoteAccess(_ sender: Any?) {
