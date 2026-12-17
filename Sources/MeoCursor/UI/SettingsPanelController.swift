@@ -77,7 +77,7 @@ final class SettingsPanelController: NSWindowController {
 
         stack.addArrangedSubview(row)
 
-        hintLabel.stringValue = "全局生效（即使 Cursor 在前台也可切换）。默认 ⌘⌥1。需包含 ⌘ / ⌥ / ⌃ 之一。"
+        hintLabel.stringValue = "全局生效：隐藏→显示置前；可见但在后方→置前；已在最前→隐藏。默认 ⌘⌥1。需包含 ⌘ / ⌥ / ⌃ 之一。"
         hintLabel.font = Theme.monoFont(size: 10)
         hintLabel.textColor = Theme.secondaryText
         hintLabel.preferredMaxLayoutWidth = 400

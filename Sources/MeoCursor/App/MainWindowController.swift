@@ -234,9 +234,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         center.register(Preferences.toggleWindowHotkey)
     }
 
-    /// Global hotkey: hide if visible, show if hidden (portal or toolbar).
+    /// Global hotkey:
+    /// - hidden → show + front
+    /// - visible but behind another app → raise to front
+    /// - already frontmost → hide
     func toggleWindowVisibility() {
-        if isUICurrentlyVisible {
+        if isUICurrentlyVisible && isMeoCursorFrontmost {
             hideUIForHotkey()
         } else {
             showUIFromHotkey()
@@ -251,6 +254,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         return window.isVisible && !window.isMiniaturized
     }
 
+    /// Frontmost means MeoCursor is the active app (our UI is what the user is in).
+    /// Visible-but-behind Cursor/others → `NSApp.isActive == false`.
+    private var isMeoCursorFrontmost: Bool {
+        NSApp.isActive
+    }
+
     private func hideUIForHotkey() {
         isHiddenByHotkey = true
         if displayMode == .toolbar {
@@ -262,9 +271,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func showUIFromHotkey() {
+        let raising = isUICurrentlyVisible
         isHiddenByHotkey = false
         handleReopen()
-        debugLog("hotkey show mode=\(displayMode.rawValue)")
+        debugLog("hotkey \(raising ? "raise" : "show") mode=\(displayMode.rawValue)")
     }
 
     /// Call once from AppDelegate after the run loop is ready.
