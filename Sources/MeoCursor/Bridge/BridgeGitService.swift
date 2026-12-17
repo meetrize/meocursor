@@ -21,6 +21,8 @@ enum BridgeGitService {
 
             var branch = "HEAD"
             var upstream: String?
+            var ahead: Int?
+            var behind: Int?
             var staged: [[String: Any]] = []
             var unstaged: [[String: Any]] = []
             var untracked: [[String: Any]] = []
@@ -32,6 +34,15 @@ enum BridgeGitService {
                 }
                 if line.hasPrefix("# branch.upstream ") {
                     upstream = String(line.dropFirst("# branch.upstream ".count))
+                    continue
+                }
+                if line.hasPrefix("# branch.ab ") {
+                    let rest = String(line.dropFirst("# branch.ab ".count))
+                    let parts = rest.split(separator: " ")
+                    if parts.count >= 2 {
+                        ahead = Int(parts[0].trimmingCharacters(in: CharacterSet(charactersIn: "+")))
+                        behind = Int(parts[1].trimmingCharacters(in: CharacterSet(charactersIn: "-")))
+                    }
                     continue
                 }
                 if line.hasPrefix("1 ") || line.hasPrefix("2 ") {
@@ -73,6 +84,8 @@ enum BridgeGitService {
                 "shortstat": combinedStat,
             ]
             if let upstream { data["upstream"] = upstream }
+            if let ahead { data["ahead"] = ahead }
+            if let behind { data["behind"] = behind }
             return .ok(data)
         }
     }

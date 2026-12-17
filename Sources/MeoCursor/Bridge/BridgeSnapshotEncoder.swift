@@ -28,6 +28,20 @@ enum BridgeSnapshotEncoder {
             if let note = Preferences.projectNote(for: p.id) {
                 row["note"] = note
             }
+            if let git = p.git {
+                var g: [String: Any] = [
+                    "branch": git.branch,
+                    "dirty": git.dirty,
+                    "changedFileCount": git.changedFileCount,
+                    "insertions": git.insertions,
+                    "deletions": git.deletions,
+                    "hasConflict": git.hasConflict,
+                    "cardFragment": git.cardFragment,
+                ]
+                if let ahead = git.ahead { g["ahead"] = ahead }
+                if let behind = git.behind { g["behind"] = behind }
+                row["git"] = g
+            }
             return row
         }
 

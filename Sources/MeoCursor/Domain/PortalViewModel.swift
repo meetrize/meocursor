@@ -9,6 +9,7 @@ final class PortalViewModel {
     private let indexer = TranscriptIndexer()
     private let composerReader = ComposerActivityReader()
     private let alertQuiet = AlertQuietTracker()
+    private let gitSummaryReader = ProjectGitSummaryReader()
     private let clock: Clock
     /// userInitiated: avoid App Nap deferring the Busy pump after overnight idle.
     private let workQueue = DispatchQueue(label: "com.meetrice.meocursor.scan", qos: .userInitiated)
@@ -420,6 +421,7 @@ final class PortalViewModel {
             filteredProjectID: filter,
             showClosedSessions: showClosed
         )
+        fused.projects = gitSummaryReader.enrich(projects: fused.projects, snapshot: fused)
         fused.promptTargetProjectID = promptTargetProjectID
 
         let elapsed = Date().timeIntervalSince(started)

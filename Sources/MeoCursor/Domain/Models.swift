@@ -41,6 +41,51 @@ enum BusyReason: Equatable {
     case both
 }
 
+/// Lightweight git working-tree summary for project wall cards.
+struct ProjectGitSummary: Equatable {
+    var branch: String
+    var dirty: Bool
+    var changedFileCount: Int
+    var insertions: Int
+    var deletions: Int
+    var ahead: Int?
+    var behind: Int?
+    var hasConflict: Bool
+
+    /// Compact fragment for card / list meta, e.g. `main · 3 文件 · +12 −4 · ↑1`.
+    var cardFragment: String {
+        var parts: [String] = [branch.isEmpty ? "HEAD" : branch]
+        if hasConflict {
+            parts.append("冲突")
+        } else if dirty {
+            if changedFileCount > 0 {
+                parts.append("\(changedFileCount) 文件")
+            }
+            if insertions > 0 || deletions > 0 {
+                parts.append("+\(insertions) −\(deletions)")
+            } else if changedFileCount == 0 {
+                parts.append("有变更")
+            }
+        } else {
+            parts.append("干净")
+        }
+        if let ahead, let behind, ahead > 0 || behind > 0 {
+            var sync = ""
+            if ahead > 0 { sync += "↑\(ahead)" }
+            if behind > 0 {
+                if !sync.isEmpty { sync += " " }
+                sync += "↓\(behind)"
+            }
+            parts.append(sync)
+        } else if let ahead, ahead > 0 {
+            parts.append("↑\(ahead)")
+        } else if let behind, behind > 0 {
+            parts.append("↓\(behind)")
+        }
+        return parts.joined(separator: " · ")
+    }
+}
+
 struct CursorProject: Identifiable, Equatable {
     var id: String
     var label: String
@@ -48,6 +93,8 @@ struct CursorProject: Identifiable, Equatable {
     var openHostRoles: Set<String>
     var sessionCount: Int
     var lastActivityAt: Date?
+    /// Nil when path unresolved or not a git repo.
+    var git: ProjectGitSummary? = nil
 }
 
 /// Previously opened workspace that no longer has an open Cursor window.

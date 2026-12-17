@@ -153,6 +153,7 @@ final class ProjectListItemView: ProjectClickableView {
         }
         metaLabel.isHidden = compact || strip
         metaLabel.stringValue = metaLine(project)
+        metaLabel.textColor = gitMetaColor(project.git)
         toolTip = projectTooltip(project)
 
         statusMark.apply(activity: project.activity)
@@ -264,6 +265,7 @@ final class ProjectCardItemView: ProjectClickableView {
         statusLabel.stringValue = project.activity.shortLabel
         statusLabel.textColor = Theme.activityColor(project.activity)
         metaLabel.stringValue = metaLine(project)
+        metaLabel.textColor = gitMetaColor(project.git)
         toolTip = projectTooltip(project)
         continueButton.contentTintColor = project.activity.isAlert ? Theme.alert : nil
 
@@ -469,6 +471,13 @@ final class HistoricalProjectItemView: ProjectClickableView {
 
 // MARK: - Shared meta / chrome
 
+private func gitMetaColor(_ git: ProjectGitSummary?) -> NSColor {
+    guard let git else { return Theme.secondaryText }
+    if git.hasConflict { return Theme.alert }
+    if git.dirty { return Theme.stale }
+    return Theme.secondaryText
+}
+
 private func metaLine(_ project: CursorProject) -> String {
     let last: String
     if let at = project.lastActivityAt {
@@ -478,12 +487,22 @@ private func metaLine(_ project: CursorProject) -> String {
     }
     if let msg = project.activity.alertMessage, !msg.isEmpty {
         let short = TranscriptPreviewReader.abbreviate(msg, limit: 36)
+        let base: String
         if Preferences.autoContinueOnError {
-            return "异常 · \(Int(MCConfig.autoContinueOnErrorDelay))s 后「\(MCConfig.autoContinuePrompt)」 · \(short)"
+            base = "异常 · \(Int(MCConfig.autoContinueOnErrorDelay))s 后「\(MCConfig.autoContinuePrompt)」 · \(short)"
+        } else {
+            base = "异常 · \(short)"
         }
-        return "异常 · \(short)"
+        if let git = project.git {
+            return "\(base)  ·  \(git.cardFragment)"
+        }
+        return base
     }
-    return "会话 \(project.sessionCount)  ·  最近 \(last)"
+    let base = "会话 \(project.sessionCount)  ·  最近 \(last)"
+    if let git = project.git {
+        return "\(base)  ·  \(git.cardFragment)"
+    }
+    return base
 }
 
 private func projectTooltip(_ project: CursorProject, compact: Bool = false) -> String {
@@ -499,10 +518,14 @@ private func projectTooltip(_ project: CursorProject, compact: Bool = false) -> 
             : ""
         return compact ? " · 异常\(detail)\(auto)" : "\n异常\(detail)\(auto)"
     }()
+    let gitTip: String = {
+        guard let git = project.git else { return "" }
+        return compact ? " · \(git.cardFragment)" : "\nGit：\(git.cardFragment)"
+    }()
     if compact {
-        return "\(project.label)\(noteTip)\(alertTip) · \(project.activity.shortLabel)\n点击切换到 Cursor\n右键可编辑备注"
+        return "\(project.label)\(noteTip)\(alertTip)\(gitTip) · \(project.activity.shortLabel)\n点击切换到 Cursor\n右键可编辑备注"
     }
-    return "点击切换到 Cursor 窗口「\(project.label)」\(noteTip)\(alertTip)\n右键可编辑备注"
+    return "点击切换到 Cursor 窗口「\(project.label)」\(noteTip)\(alertTip)\(gitTip)\n右键可编辑备注"
 }
 
 private extension ProjectClickableView {
