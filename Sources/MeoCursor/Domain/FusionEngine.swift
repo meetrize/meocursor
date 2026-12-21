@@ -6,6 +6,7 @@ enum FusionEngine {
         transcripts: TranscriptIndexSnapshot,
         composer: ComposerActivityReader.Snapshot,
         alertQuiet: AlertQuietTracker,
+        manualNormal: ManualNormalTracker,
         now: Date,
         filteredProjectID: String?,
         showClosedSessions: Bool
@@ -98,7 +99,7 @@ enum FusionEngine {
             }()
             let recentWrite = newestAge < MCConfig.staleWindow
 
-            let activity: ProjectActivity
+            var activity: ProjectActivity
             var reasonTag = "idle"
             if recoveryBusy {
                 alertQuiet.clear(label: label)
@@ -167,6 +168,19 @@ enum FusionEngine {
                 }
             }
 
+            // Manual「置为正常」: keep idle while the same abnormal signature persists.
+            let normalSig = ManualNormalTracker.signature(
+                activity: activity,
+                newestSessionID: newest?.id,
+                reasonTag: reasonTag
+            )
+            manualNormal.apply(
+                label: label,
+                activity: &activity,
+                signature: normalSig,
+                reasonTag: &reasonTag
+            )
+
             let kind = composerInfo.map(\.kind)
                 ?? newest.map { "\($0.turnStatus.shortLabel)" }
                 ?? "none"
@@ -198,6 +212,7 @@ enum FusionEngine {
         }
 
         alertQuiet.retainOnly(labels: seenLowers)
+        manualNormal.retainOnly(labels: seenLowers)
 
         projects.sort { lhs, rhs in
             let lr = rank(lhs.activity)

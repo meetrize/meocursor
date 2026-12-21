@@ -9,6 +9,7 @@ final class PortalViewModel {
     private let indexer = TranscriptIndexer()
     private let composerReader = ComposerActivityReader()
     private let alertQuiet = AlertQuietTracker()
+    private let manualNormal = ManualNormalTracker()
     private let gitSummaryReader = ProjectGitSummaryReader()
     private let clock: Clock
     /// userInitiated: avoid App Nap deferring the Busy pump after overnight idle.
@@ -185,6 +186,55 @@ final class PortalViewModel {
             return nil
         }
         return lastFocusError
+    }
+
+    /// Manually mark a project as idle (「置为正常」) when scan status is sticky/wrong.
+    /// Holds until a different non-idle signature appears (new error / real busy).
+    func setProjectNormal(_ projectID: String) {
+        let target = projectID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty else { return }
+
+        // Optimistic UI + stop auto-continue for this card immediately.
+        if let idx = snapshot.projects.firstIndex(where: { $0.id == target }) {
+            var snap = snapshot
+            let fp = autoContinueFingerprint(for: snap.projects[idx])
+            autoContinueDoneFingerprints.insert(fp)
+            autoContinuePendingVerify.remove(fp)
+            autoContinueWorkItems[target]?.cancel()
+            autoContinueWorkItems[target] = nil
+            snap.projects[idx].activity = .idle
+            snap.projects.sort { lhs, rhs in
+                let lr = Self.activityRank(lhs.activity)
+                let rr = Self.activityRank(rhs.activity)
+                if lr != rr { return lr < rr }
+                return lhs.label.localizedCaseInsensitiveCompare(rhs.label) == .orderedAscending
+            }
+            snapshot = snap
+            onChange?(snap)
+            writeAutoContinueCrumb("manual-normal \(target)")
+        }
+
+        workQueue.async { [weak self] in
+            guard let self else { return }
+            self.manualNormal.requestNormal(label: target)
+            // Do not reset alertQuiet here — clearing it forces a quiet-idle window
+            // (~alertConfirmDelay) during which pending would fail to capture a hold,
+            // and「异常」comes back after the delay.
+            if self.isScanning {
+                self.pendingRescan = true
+                return
+            }
+            self.performScan(forcePublish: true)
+        }
+    }
+
+    private static func activityRank(_ activity: ProjectActivity) -> Int {
+        switch activity {
+        case .alert: return 0
+        case .busy: return 1
+        case .stale: return 2
+        case .idle: return 3
+        }
     }
 
     /// Send a prompt into a project's Cursor AI input (paste + Return).
@@ -417,6 +467,7 @@ final class PortalViewModel {
             transcripts: transcripts,
             composer: composer,
             alertQuiet: alertQuiet,
+            manualNormal: manualNormal,
             now: now,
             filteredProjectID: filter,
             showClosedSessions: showClosed

@@ -8,6 +8,8 @@ final class ProjectWallView: NSView {
     var onContinueProject: ((String) -> Void)?
     /// Close that project's Cursor IDE window.
     var onCloseProject: ((String) -> Void)?
+    /// Force card status back to idle when scan detection is wrong / sticky.
+    var onSetProjectNormal: ((String) -> Void)?
     var onOpenHistoricalProject: ((HistoricalProject) -> Void)?
     /// Fired after a note is saved/cleared so Bridge can republish snapshot.
     var onProjectNoteChanged: (() -> Void)?
@@ -469,9 +471,11 @@ final class ProjectWallView: NSView {
         for project in rows {
             guard let view = itemViews[project.id] else { continue }
             applyContent(view, project: project)
+            view.menu = makeNoteMenu(projectId: project.id, label: project.label)
         }
         for project in historicalRows {
             historicalViews[project.id]?.apply(project)
+            historicalViews[project.id]?.menu = makeNoteMenu(projectId: project.id, label: project.label)
         }
     }
 
@@ -540,6 +544,17 @@ final class ProjectWallView: NSView {
         closeItem.target = self
         closeItem.representedObject = projectId
         menu.addItem(closeItem)
+        let normalItem = NSMenuItem(
+            title: "置为正常",
+            action: #selector(setNormalFromMenu(_:)),
+            keyEquivalent: ""
+        )
+        normalItem.target = self
+        normalItem.representedObject = projectId
+        let openProject = rows.first(where: { $0.id == projectId })
+        // Only meaningful for open cards that are not already idle.
+        normalItem.isEnabled = openProject.map { $0.activity != .idle } ?? false
+        menu.addItem(normalItem)
         menu.addItem(.separator())
         let hasNote = Preferences.projectNote(for: projectId) != nil
         let item = NSMenuItem(
@@ -571,6 +586,11 @@ final class ProjectWallView: NSView {
     @objc private func closeFromMenu(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String else { return }
         onCloseProject?(id)
+    }
+
+    @objc private func setNormalFromMenu(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        onSetProjectNormal?(id)
     }
 
     @objc private func editNoteFromMenu(_ sender: NSMenuItem) {

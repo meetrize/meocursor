@@ -523,9 +523,9 @@ private func projectTooltip(_ project: CursorProject, compact: Bool = false) -> 
         return compact ? " · \(git.cardFragment)" : "\nGit：\(git.cardFragment)"
     }()
     if compact {
-        return "\(project.label)\(noteTip)\(alertTip)\(gitTip) · \(project.activity.shortLabel)\n点击切换到 Cursor\n右键可编辑备注"
+        return "\(project.label)\(noteTip)\(alertTip)\(gitTip) · \(project.activity.shortLabel)\n点击切换到 Cursor\n右键可置为正常 / 编辑备注"
     }
-    return "点击切换到 Cursor 窗口「\(project.label)」\(noteTip)\(alertTip)\(gitTip)\n右键可编辑备注"
+    return "点击切换到 Cursor 窗口「\(project.label)」\(noteTip)\(alertTip)\(gitTip)\n右键可置为正常 / 编辑备注"
 }
 
 private extension ProjectClickableView {

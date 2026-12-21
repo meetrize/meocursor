@@ -88,6 +88,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 self.applySnapshot(snap)
             }
         }
+        root.projects.onSetProjectNormal = { [weak self] id in
+            self?.viewModel.setProjectNormal(id)
+        }
         root.projects.onOpenHistoricalProject = { [weak self] project in
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
