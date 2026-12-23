@@ -23,6 +23,10 @@ final class ProjectWallView: NSView {
     private static let microChromeWidth: CGFloat = 110
     private static let historyRowHeight: CGFloat = 52
     private static let historyGap: CGFloat = 6
+    /// Extra *symmetric* inset when content scrolls, so overlay scroller covers
+    /// padding instead of card chrome — left/right margins stay equal.
+    private static let scrollingEdgeInset: CGFloat = 16
+    private static let stripScrollingEdgeInset: CGFloat = 8
 
     private enum ChromeStyle {
         case regular
@@ -44,7 +48,7 @@ final class ProjectWallView: NSView {
     private var historicalRows: [HistoricalProject] = []
     private var selectedID: String?
     private var itemViews: [String: NSView] = [:]
-    private var historicalViews: [String: HistoricalProjectItemView] = [:]
+    private var historicalViews: [String: NSView] = [:]
     private var headerLabels: [NSTextField] = []
     private var historySectionLabel: NSTextField?
     private var lastSignature: String = ""
@@ -458,13 +462,15 @@ final class ProjectWallView: NSView {
             historySectionLabel = label
 
             for project in historicalRows {
-                let view = HistoricalProjectItemView(frame: .zero)
+                let view = makeHistoricalItemView(kind: cellKind)
                 let captured = project
-                view.onClick = { [weak self] in
-                    self?.onOpenHistoricalProject?(captured)
+                if let clickable = view as? ProjectClickableView {
+                    clickable.onClick = { [weak self] in
+                        self?.onOpenHistoricalProject?(captured)
+                    }
                 }
                 view.menu = makeNoteMenu(projectId: project.id, label: project.label)
-                view.apply(project)
+                applyHistoricalContent(view, project: project)
                 document.addSubview(view)
                 historicalViews[project.id] = view
             }
@@ -480,8 +486,9 @@ final class ProjectWallView: NSView {
             view.menu = makeNoteMenu(projectId: project.id, label: project.label)
         }
         for project in historicalRows {
-            historicalViews[project.id]?.apply(project)
-            historicalViews[project.id]?.menu = makeNoteMenu(projectId: project.id, label: project.label)
+            guard let view = historicalViews[project.id] else { continue }
+            applyHistoricalContent(view, project: project)
+            view.menu = makeNoteMenu(projectId: project.id, label: project.label)
         }
     }
 
@@ -500,6 +507,30 @@ final class ProjectWallView: NSView {
         case .list: return ProjectListItemView(frame: .zero)
         case .card: return ProjectCardItemView(frame: .zero)
         case .icon: return ProjectIconItemView(frame: .zero)
+        }
+    }
+
+    private func makeHistoricalItemView(kind: CellKind) -> NSView {
+        switch kind {
+        case .list: return HistoricalProjectItemView(frame: .zero)
+        case .card: return ProjectCardItemView(frame: .zero)
+        case .icon: return ProjectIconItemView(frame: .zero)
+        }
+    }
+
+    private func applyHistoricalContent(_ view: NSView, project: HistoricalProject) {
+        let width = max(bounds.width, 1)
+        let strip = width < Self.popupChromeWidth
+        if let list = view as? HistoricalProjectItemView {
+            list.apply(project)
+        } else if let card = view as? ProjectCardItemView {
+            card.applyHistorical(project)
+        } else if let icon = view as? ProjectIconItemView {
+            let dens = effectiveDensity(for: width)
+            let tile = strip
+                ? min(dens.iconTileSize, max(40, width - 8))
+                : dens.iconTileSize
+            icon.applyHistorical(project, tileSize: tile, hideName: strip)
         }
     }
 
@@ -683,10 +714,25 @@ final class ProjectWallView: NSView {
         }
     }
 
-    private func relayoutItems() {
-        let width = max(scroll.contentSize.width, scroll.bounds.width, bounds.width)
+    /// Visible clip width (prefer contentView — matches the drawable area).
+    private func scrollClipWidth() -> CGFloat {
+        let clipW = scroll.contentView.bounds.width
+        if clipW > 1 { return clipW }
+        return max(scroll.bounds.width, bounds.width, 1)
+    }
+
+    private func preferredScrollingInset(forClipWidth clipW: CGFloat) -> CGFloat {
+        clipW < Self.popupChromeWidth ? Self.stripScrollingEdgeInset : Self.scrollingEdgeInset
+    }
+
+    /// - Parameter edgeInset: `nil` = auto (measure, then use symmetric inset if overflowing).
+    private func relayoutItems(edgeInset: CGFloat? = nil) {
+        let width = scrollClipWidth()
         guard width > 1 else { return }
         guard !rows.isEmpty || !historicalRows.isEmpty else { return }
+
+        let viewH = max(scroll.contentView.bounds.height, 1)
+        let insetOverride = edgeInset
 
         let effMode = effectiveLayoutMode(for: width)
         let effDensity = effectiveDensity(for: width)
@@ -714,7 +760,8 @@ final class ProjectWallView: NSView {
                 projects: rows,
                 width: width,
                 mode: effMode,
-                density: effDensity
+                density: effDensity,
+                edgeInset: insetOverride
             )
 
             // Headers
@@ -772,34 +819,62 @@ final class ProjectWallView: NSView {
             if !rows.isEmpty {
                 y += strip ? 4 : 10
             }
-            let inset: CGFloat = strip ? 2 : 12
-            let histH: CGFloat = strip ? 36 : Self.historyRowHeight
-            let histGap: CGFloat = strip ? 2 : Self.historyGap
+            let sectionInset = insetOverride ?? (strip ? 2 : 12)
             if let section = historySectionLabel {
                 section.font = Theme.monoFont(size: strip ? 9 : 11)
-                section.frame = NSRect(x: inset, y: y, width: max(0, width - inset * 2), height: strip ? 14 : 18)
+                section.frame = NSRect(
+                    x: sectionInset,
+                    y: y,
+                    width: max(0, width - sectionInset * 2),
+                    height: strip ? 14 : 18
+                )
                 y += strip ? 16 : 22
             }
-            for project in historicalRows {
-                guard let view = historicalViews[project.id] else { continue }
-                view.frame = NSRect(
-                    x: inset,
-                    y: y,
-                    width: max(0, width - inset * 2),
-                    height: histH
-                )
+
+            let histMode: ProjectWallLayout = {
+                switch effMode {
+                case .cards: return .cards
+                case .icons: return .icons
+                case .list, .board: return .list
+                }
+            }()
+            let histLayout = ProjectWallLayoutEngine.layoutHistorical(
+                ids: historicalRows.map(\.id),
+                width: width,
+                mode: histMode,
+                density: effDensity,
+                edgeInset: insetOverride
+            )
+            for item in histLayout.items {
+                guard let view = historicalViews[item.projectID],
+                      let project = historicalRows.first(where: { $0.id == item.projectID })
+                else { continue }
+                var frame = item.frame
+                frame.origin.y += y
+                view.frame = frame
                 view.layoutSubtreeIfNeeded()
-                view.apply(project)
-                y += histH + histGap
+                applyHistoricalContent(view, project: project)
             }
-            y += strip ? 4 : 8
+            // layoutHistorical document height includes its own top/bottom pad (~8).
+            y += max(histLayout.documentSize.height - 8, 0) + (strip ? 4 : 8)
+        }
+
+        // Content overflows → bump *both* side insets equally so overlay scroller
+        // eats padding, not card chrome, while left/right stay mirrored.
+        if edgeInset == nil, y > viewH + 1 {
+            let needed = preferredScrollingInset(forClipWidth: width)
+            let defaultInset: CGFloat = width < Self.popupChromeWidth ? 2 : 12
+            if needed > defaultInset {
+                relayoutItems(edgeInset: needed)
+                return
+            }
         }
 
         document.frame = NSRect(
             x: 0,
             y: 0,
             width: width,
-            height: max(y, scroll.bounds.height)
+            height: max(y, viewH)
         )
     }
 }

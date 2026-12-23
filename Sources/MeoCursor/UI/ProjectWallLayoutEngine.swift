@@ -38,17 +38,18 @@ enum ProjectWallLayoutEngine {
         projects: [CursorProject],
         width: CGFloat,
         mode: ProjectWallLayout,
-        density: ProjectWallDensity
+        density: ProjectWallDensity,
+        edgeInset: CGFloat? = nil
     ) -> Result {
         let sorted = sort(projects)
         let w = max(width, 1)
         switch mode {
         case .list:
-            return layoutList(sorted, width: w, density: density)
+            return layoutList(sorted, width: w, density: density, edgeInset: edgeInset)
         case .cards:
-            return layoutCards(sorted, width: w, density: density)
+            return layoutCards(sorted, width: w, density: density, edgeInset: edgeInset)
         case .icons:
-            return layoutIcons(sorted, width: w, density: density)
+            return layoutIcons(sorted, width: w, density: density, edgeInset: edgeInset)
         case .board:
             if w < boardNarrowBreakpoint {
                 return layoutBoardGrouped(sorted, width: w, density: density)
@@ -57,15 +58,45 @@ enum ProjectWallLayoutEngine {
         }
     }
 
+    /// Layout historical rows in the same grid as open projects, preserving caller order.
+    static func layoutHistorical(
+        ids: [String],
+        width: CGFloat,
+        mode: ProjectWallLayout,
+        density: ProjectWallDensity,
+        edgeInset: CGFloat? = nil
+    ) -> Result {
+        let stubs = ids.map {
+            CursorProject(
+                id: $0,
+                label: $0,
+                activity: .idle,
+                openHostRoles: [],
+                sessionCount: 0,
+                lastActivityAt: nil
+            )
+        }
+        let w = max(width, 1)
+        switch mode {
+        case .cards:
+            return layoutCards(stubs, width: w, density: density, edgeInset: edgeInset)
+        case .icons:
+            return layoutIcons(stubs, width: w, density: density, edgeInset: edgeInset)
+        case .list, .board:
+            return layoutList(stubs, width: w, density: density, edgeInset: edgeInset)
+        }
+    }
+
     // MARK: - List
 
     private static func layoutList(
         _ projects: [CursorProject],
         width: CGFloat,
-        density: ProjectWallDensity
+        density: ProjectWallDensity,
+        edgeInset: CGFloat? = nil
     ) -> Result {
         let strip = width < 120
-        let inset: CGFloat = strip ? 2 : 12
+        let inset: CGFloat = edgeInset ?? (strip ? 2 : 12)
         let gap = strip ? 2 : density.listGap
         let rowH = strip ? min(density.listRowHeight, 36) : density.listRowHeight
         var y: CGFloat = strip ? 4 : 8
@@ -90,9 +121,10 @@ enum ProjectWallLayoutEngine {
     private static func layoutCards(
         _ projects: [CursorProject],
         width: CGFloat,
-        density: ProjectWallDensity
+        density: ProjectWallDensity,
+        edgeInset: CGFloat? = nil
     ) -> Result {
-        let inset: CGFloat = 12
+        let inset: CGFloat = edgeInset ?? 12
         let gap = density.gridGap
         let minCard = density.minCardWidth
         let cardH = density.cardHeight
@@ -128,11 +160,12 @@ enum ProjectWallLayoutEngine {
     private static func layoutIcons(
         _ projects: [CursorProject],
         width: CGFloat,
-        density: ProjectWallDensity
+        density: ProjectWallDensity,
+        edgeInset: CGFloat? = nil
     ) -> Result {
         // Shrink inset/tile so a single-icon strip (~100pt) still fits one column.
         let strip = width < 120
-        let inset: CGFloat = strip ? 2 : 12
+        let inset: CGFloat = edgeInset ?? (strip ? 2 : 12)
         let gap = strip ? 4 : density.gridGap
         let baseTile = density.iconTileSize
         let tile = strip ? min(baseTile, max(40, width - inset * 2)) : baseTile
@@ -312,17 +345,18 @@ extension ProjectWallDensity {
 
     var minCardWidth: CGFloat {
         switch self {
-        case .comfortable: return 220
-        case .regular: return 180
-        case .compact: return 150
+        case .comfortable: return 240
+        case .regular: return 200
+        case .compact: return 168
         }
     }
 
     var cardHeight: CGFloat {
+        // Tighter height — content fills via equalSpacing inside the card.
         switch self {
-        case .comfortable: return 100
-        case .regular: return 90
-        case .compact: return 80
+        case .comfortable: return 86
+        case .regular: return 76
+        case .compact: return 68
         }
     }
 

@@ -180,6 +180,7 @@ final class ProjectCardItemView: ProjectClickableView {
     private let continueButton: NSButton
     private let closeButton: NSButton
     private let glyphBox = NSView()
+    private let rootStack = NSStackView()
 
     override init(frame frameRect: NSRect) {
         continueButton = NSButton(title: "继续", target: nil, action: nil)
@@ -196,19 +197,24 @@ final class ProjectCardItemView: ProjectClickableView {
         glyphBox.layer?.backgroundColor = Theme.background.cgColor
         glyphBox.translatesAutoresizingMaskIntoConstraints = false
 
-        glyph.font = Theme.kpiFont(size: 14)
+        glyph.font = Theme.kpiFont(size: 13)
         glyph.textColor = Theme.primaryText
         glyph.alignment = .center
         glyph.translatesAutoresizingMaskIntoConstraints = false
         glyphBox.addSubview(glyph)
 
-        nameLabel.font = Theme.titleFont(size: 14)
+        nameLabel.font = Theme.titleFont(size: 13)
         nameLabel.textColor = Theme.primaryText
         nameLabel.lineBreakMode = .byTruncatingTail
+        nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
         statusLabel.font = Theme.monoFont(size: 11)
+        statusLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+
         metaLabel.font = Theme.monoFont(size: 10)
         metaLabel.textColor = Theme.secondaryText
         metaLabel.lineBreakMode = .byTruncatingTail
+        metaLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         continueButton.bezelStyle = .rounded
         continueButton.controlSize = .small
@@ -217,42 +223,55 @@ final class ProjectCardItemView: ProjectClickableView {
         continueButton.target = self
         continueButton.action = #selector(continueTapped)
         continueButton.setContentHuggingPriority(.required, for: .horizontal)
+        continueButton.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         closeButton.target = self
         closeButton.action = #selector(closeTapped)
 
-        let titleRow = NSStackView(views: [nameLabel, NSView(), continueButton, statusMark, statusLabel, closeButton])
+        // Title row: glyph + name + close — leave room; actions live on the next row.
+        let titleRow = NSStackView(views: [glyphBox, nameLabel, closeButton])
         titleRow.orientation = .horizontal
         titleRow.alignment = .centerY
-        titleRow.spacing = 6
+        titleRow.spacing = 8
 
-        let textCol = NSStackView(views: [titleRow, metaLabel])
-        textCol.orientation = .vertical
-        textCol.alignment = .leading
-        textCol.spacing = 4
+        // Action row: status + continue — continue never shares the title squeeze.
+        let actionSpacer = NSView()
+        actionSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let actionRow = NSStackView(views: [statusMark, statusLabel, actionSpacer, continueButton])
+        actionRow.orientation = .horizontal
+        actionRow.alignment = .centerY
+        actionRow.spacing = 6
 
-        let row = NSStackView(views: [glyphBox, textCol])
-        row.orientation = .horizontal
-        row.alignment = .top
-        row.spacing = 10
-        row.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(row)
+        rootStack.setViews([titleRow, actionRow, metaLabel], in: .leading)
+        rootStack.orientation = .vertical
+        rootStack.alignment = .leading
+        rootStack.spacing = 6
+        rootStack.distribution = .equalSpacing
+        rootStack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(rootStack)
 
         NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            row.topAnchor.constraint(equalTo: topAnchor, constant: 12),
-            row.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -12),
-            glyphBox.widthAnchor.constraint(equalToConstant: 36),
-            glyphBox.heightAnchor.constraint(equalToConstant: 36),
+            rootStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            rootStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            rootStack.topAnchor.constraint(equalTo: topAnchor, constant: 10),
+            rootStack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+
+            titleRow.trailingAnchor.constraint(equalTo: rootStack.trailingAnchor),
+            actionRow.trailingAnchor.constraint(equalTo: rootStack.trailingAnchor),
+            metaLabel.trailingAnchor.constraint(equalTo: rootStack.trailingAnchor),
+
+            glyphBox.widthAnchor.constraint(equalToConstant: 32),
+            glyphBox.heightAnchor.constraint(equalToConstant: 32),
             glyph.centerXAnchor.constraint(equalTo: glyphBox.centerXAnchor),
             glyph.centerYAnchor.constraint(equalTo: glyphBox.centerYAnchor),
             glyph.leadingAnchor.constraint(greaterThanOrEqualTo: glyphBox.leadingAnchor, constant: 2),
             glyph.trailingAnchor.constraint(lessThanOrEqualTo: glyphBox.trailingAnchor, constant: -2),
+
             statusMark.widthAnchor.constraint(equalToConstant: 12),
             statusMark.heightAnchor.constraint(equalToConstant: 12),
             closeButton.widthAnchor.constraint(equalToConstant: 18),
             closeButton.heightAnchor.constraint(equalToConstant: 18),
+            continueButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 52),
         ])
     }
 
@@ -260,8 +279,14 @@ final class ProjectCardItemView: ProjectClickableView {
     required init?(coder: NSCoder) { fatalError() }
 
     func apply(_ project: CursorProject, selected: Bool) {
+        continueButton.isHidden = false
+        closeButton.isHidden = false
+        statusMark.isHidden = false
+        layer?.opacity = 1
+
         glyph.stringValue = ProjectNameGlyph.abbreviation(project.label)
         nameLabel.stringValue = Preferences.projectDisplayTitle(label: project.label, projectId: project.id)
+        nameLabel.textColor = Theme.primaryText
         statusLabel.stringValue = project.activity.shortLabel
         statusLabel.textColor = Theme.activityColor(project.activity)
         metaLabel.stringValue = metaLine(project)
@@ -274,6 +299,32 @@ final class ProjectCardItemView: ProjectClickableView {
         glyph.textColor = color
         statusMark.apply(activity: project.activity)
         applyChrome(for: project.activity, selected: selected, corner: 8)
+    }
+
+    /// Card chrome for closed / historical workspaces (open on click).
+    func applyHistorical(_ project: HistoricalProject) {
+        continueButton.isHidden = true
+        closeButton.isHidden = true
+        statusMark.isHidden = true
+        layer?.opacity = 0.92
+
+        glyph.stringValue = ProjectNameGlyph.abbreviation(project.label)
+        nameLabel.stringValue = Preferences.projectDisplayTitle(label: project.label, projectId: project.id)
+        nameLabel.textColor = Theme.secondaryText
+        statusLabel.stringValue = "已关闭"
+        statusLabel.textColor = Theme.secondaryText
+        metaLabel.stringValue = abbreviateHomePath(project.path)
+        metaLabel.textColor = Theme.secondaryText
+
+        glyphBox.layer?.backgroundColor = Theme.secondaryText.withAlphaComponent(0.10).cgColor
+        glyph.textColor = Theme.secondaryText
+        layer?.backgroundColor = Theme.panel.cgColor
+        layer?.borderColor = Theme.divider.cgColor
+        layer?.borderWidth = 1
+        layer?.cornerRadius = 8
+
+        let noteTip = Preferences.projectNote(for: project.id).map { "\n备注：\($0)" } ?? ""
+        toolTip = "在 Cursor 中重新打开\n\(project.path)\(noteTip)\n右键可编辑备注"
     }
 }
 
@@ -373,15 +424,18 @@ final class ProjectIconItemView: ProjectClickableView {
     required init?(coder: NSCoder) { fatalError() }
 
     func apply(_ project: CursorProject, selected: Bool, tileSize: CGFloat, hideName: Bool = false) {
+        alphaValue = 1
         glyph.stringValue = ProjectNameGlyph.abbreviation(project.label)
         glyph.font = Theme.kpiFont(size: max(hideName ? 14 : 16, tileSize * (hideName ? 0.34 : 0.28)))
         nameLabel.stringValue = Preferences.projectDisplayTitle(label: project.label, projectId: project.id)
+        nameLabel.textColor = Theme.secondaryText
         nameLabel.isHidden = hideName
         tileBottomToName.isActive = !hideName
         tileBottomToSelf.isActive = hideName
         toolTip = projectTooltip(project, compact: true)
         continueButton.isHidden = hideName || tileSize < 56
         closeButton.isHidden = tileSize < 40
+        statusMark.isHidden = false
         continueButton.contentTintColor = project.activity.isAlert ? Theme.alert : nil
 
         let color = Theme.activityColor(project.activity)
@@ -400,6 +454,29 @@ final class ProjectIconItemView: ProjectClickableView {
                 : Theme.divider.cgColor
             tile.layer?.borderWidth = selected ? 2 : 1
         }
+    }
+
+    /// Icon tile for closed / historical workspaces (open on click).
+    func applyHistorical(_ project: HistoricalProject, tileSize: CGFloat, hideName: Bool = false) {
+        alphaValue = 0.92
+        glyph.stringValue = ProjectNameGlyph.abbreviation(project.label)
+        glyph.font = Theme.kpiFont(size: max(hideName ? 14 : 16, tileSize * (hideName ? 0.34 : 0.28)))
+        glyph.textColor = Theme.secondaryText
+        nameLabel.stringValue = Preferences.projectDisplayTitle(label: project.label, projectId: project.id)
+        nameLabel.textColor = Theme.secondaryText
+        nameLabel.isHidden = hideName
+        tileBottomToName.isActive = !hideName
+        tileBottomToSelf.isActive = hideName
+        continueButton.isHidden = true
+        closeButton.isHidden = true
+        statusMark.isHidden = true
+        tile.layer?.cornerRadius = hideName ? 8 : 12
+        tile.layer?.backgroundColor = Theme.panel.cgColor
+        tile.layer?.borderColor = Theme.divider.cgColor
+        tile.layer?.borderWidth = 1
+
+        let noteTip = Preferences.projectNote(for: project.id).map { "\n备注：\($0)" } ?? ""
+        toolTip = "在 Cursor 中重新打开\n\(project.path)\(noteTip)\n右键可编辑备注"
     }
 }
 
@@ -455,21 +532,21 @@ final class HistoricalProjectItemView: ProjectClickableView {
 
     func apply(_ project: HistoricalProject) {
         nameLabel.stringValue = Preferences.projectDisplayTitle(label: project.label, projectId: project.id)
-        pathLabel.stringValue = abbreviatePath(project.path)
+        pathLabel.stringValue = abbreviateHomePath(project.path)
         let noteTip = Preferences.projectNote(for: project.id).map { "\n备注：\($0)" } ?? ""
         toolTip = "在 Cursor 中重新打开\n\(project.path)\(noteTip)\n右键可编辑备注"
-    }
-
-    private func abbreviatePath(_ path: String) -> String {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        if path.hasPrefix(home) {
-            return "~" + path.dropFirst(home.count)
-        }
-        return path
     }
 }
 
 // MARK: - Shared meta / chrome
+
+private func abbreviateHomePath(_ path: String) -> String {
+    let home = FileManager.default.homeDirectoryForCurrentUser.path
+    if path.hasPrefix(home) {
+        return "~" + path.dropFirst(home.count)
+    }
+    return path
+}
 
 private func gitMetaColor(_ git: ProjectGitSummary?) -> NSColor {
     guard let git else { return Theme.secondaryText }
