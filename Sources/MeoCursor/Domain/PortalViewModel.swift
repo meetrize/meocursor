@@ -372,6 +372,48 @@ final class PortalViewModel {
         }
     }
 
+    /// 生成 →（等待填入）→ 提交 → 推送；严格串行，上一步完成才做下一步。
+    func generateCommitAndPushAll(for projectID: String) {
+        let target = projectID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty else { return }
+        guard !scmBusy else {
+            publishSCMStatus("SCM 操作进行中…")
+            return
+        }
+        guard case .success(let root) = ProjectPathResolver.resolveRoot(
+            projectId: target,
+            snapshot: snapshot
+        ) else {
+            publishSCMStatus("无法解析项目路径：\(target)")
+            return
+        }
+        scmBusy = true
+        publishSCMStatus("一键：生成 → 提交 → 推送…")
+        BridgeCursorSCMAutomator.generateCommitPushPipeline(
+            projectLabel: target,
+            root: root,
+            onProgress: { [weak self] text in
+                self?.publishSCMStatus(text)
+            }
+        ) { [weak self] result in
+            guard let self else { return }
+            self.scmBusy = false
+            switch result {
+            case .success(let data):
+                let hash = data["commitHash"] as? String ?? ""
+                let branch = data["branch"] as? String ?? ""
+                let msg = TranscriptPreviewReader.abbreviate(
+                    (data["message"] as? String) ?? "",
+                    limit: 48
+                )
+                self.publishSCMStatus("一键完成 \(branch) \(hash)：\(msg)")
+                self.forceScan()
+            case .failure(let err):
+                self.publishSCMStatus(err.errorDescription ?? "一键流程失败")
+            }
+        }
+    }
+
     private func publishSCMStatus(_ text: String) {
         var snap = snapshot
         snap.errorMessage = text

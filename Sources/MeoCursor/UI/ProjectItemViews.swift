@@ -11,6 +11,8 @@ class ProjectClickableView: NSView {
     var onGenerateCommit: (() -> Void)?
     var onCommitOnly: (() -> Void)?
     var onCommitPush: (() -> Void)?
+    /// Generate → commit → push (sequential).
+    var onGenerateCommitPushAll: (() -> Void)?
 
     override var mouseDownCanMoveWindow: Bool { false }
 
@@ -46,6 +48,10 @@ class ProjectClickableView: NSView {
 
     @objc func commitPushTapped() {
         onCommitPush?()
+    }
+
+    @objc func generateCommitPushAllTapped() {
+        onGenerateCommitPushAll?()
     }
 
     static func makeSmallActionButton(title: String, tooltip: String) -> NSButton {
@@ -130,6 +136,7 @@ final class ProjectListItemView: ProjectClickableView {
     private let generateButton: NSButton
     private let commitButton: NSButton
     private let pushButton: NSButton
+    private let allInOneButton: NSButton
     private let gitBadge: NSButton
     private let closeButton: NSButton
     private let stack = NSStackView()
@@ -152,6 +159,10 @@ final class ProjectListItemView: ProjectClickableView {
         pushButton = ProjectClickableView.makeSmallActionButton(
             title: "推送",
             tooltip: "命令面板执行 Git: Push"
+        )
+        allInOneButton = ProjectClickableView.makeSmallActionButton(
+            title: "一键",
+            tooltip: "串行：生成 → 等待填入 → 提交 → 推送（上一步完成才做下一步）"
         )
         gitBadge = ProjectClickableView.makeGitBadgeButton()
         closeButton = ProjectClickableView.makeCloseIconButton()
@@ -178,6 +189,8 @@ final class ProjectListItemView: ProjectClickableView {
         commitButton.action = #selector(commitOnlyTapped)
         pushButton.target = self
         pushButton.action = #selector(commitPushTapped)
+        allInOneButton.target = self
+        allInOneButton.action = #selector(generateCommitPushAllTapped)
         gitBadge.target = self
         gitBadge.action = #selector(gitBadgeTapped)
 
@@ -185,7 +198,7 @@ final class ProjectListItemView: ProjectClickableView {
         closeButton.action = #selector(closeTapped)
 
         let top = NSStackView(views: [
-            nameLabel, gitBadge, NSView(), generateButton, commitButton, pushButton, continueButton, statusMark, statusLabel, closeButton,
+            nameLabel, gitBadge, NSView(), generateButton, commitButton, pushButton, allInOneButton, continueButton, statusMark, statusLabel, closeButton,
         ])
         top.orientation = .horizontal
         top.alignment = .centerY
@@ -231,6 +244,7 @@ final class ProjectListItemView: ProjectClickableView {
         generateButton.isHidden = strip
         commitButton.isHidden = strip || compact
         pushButton.isHidden = strip || compact
+        allInOneButton.isHidden = strip || compact
         closeButton.isHidden = false
         if project.activity.isAlert {
             continueButton.contentTintColor = Theme.alert
@@ -276,6 +290,7 @@ final class ProjectCardItemView: ProjectClickableView {
     private let generateButton: NSButton
     private let commitButton: NSButton
     private let pushButton: NSButton
+    private let allInOneButton: NSButton
     private let gitBadge: NSButton
     private let closeButton: NSButton
     private let glyphBox = NSView()
@@ -298,6 +313,10 @@ final class ProjectCardItemView: ProjectClickableView {
         pushButton = ProjectClickableView.makeSmallActionButton(
             title: "推送",
             tooltip: "命令面板执行 Git: Push"
+        )
+        allInOneButton = ProjectClickableView.makeSmallActionButton(
+            title: "一键",
+            tooltip: "串行：生成 → 等待填入 → 提交 → 推送（上一步完成才做下一步）"
         )
         gitBadge = ProjectClickableView.makeGitBadgeButton()
         closeButton = ProjectClickableView.makeCloseIconButton()
@@ -340,6 +359,8 @@ final class ProjectCardItemView: ProjectClickableView {
         commitButton.action = #selector(commitOnlyTapped)
         pushButton.target = self
         pushButton.action = #selector(commitPushTapped)
+        allInOneButton.target = self
+        allInOneButton.action = #selector(generateCommitPushAllTapped)
         gitBadge.target = self
         gitBadge.action = #selector(gitBadgeTapped)
 
@@ -356,7 +377,7 @@ final class ProjectCardItemView: ProjectClickableView {
         let actionSpacer = NSView()
         actionSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         let actionRow = NSStackView(views: [
-            statusMark, statusLabel, actionSpacer, generateButton, commitButton, pushButton, continueButton,
+            statusMark, statusLabel, actionSpacer, generateButton, commitButton, pushButton, allInOneButton, continueButton,
         ])
         actionRow.orientation = .horizontal
         actionRow.alignment = .centerY
@@ -397,6 +418,7 @@ final class ProjectCardItemView: ProjectClickableView {
             generateButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 40),
             commitButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 40),
             pushButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 40),
+            allInOneButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 40),
         ])
     }
 
@@ -413,6 +435,7 @@ final class ProjectCardItemView: ProjectClickableView {
         generateButton.isHidden = false
         commitButton.isHidden = false
         pushButton.isHidden = false
+        allInOneButton.isHidden = false
         closeButton.isHidden = false
         statusMark.isHidden = false
         layer?.opacity = 1
@@ -449,6 +472,7 @@ final class ProjectCardItemView: ProjectClickableView {
         generateButton.isHidden = true
         commitButton.isHidden = true
         pushButton.isHidden = true
+        allInOneButton.isHidden = true
         gitBadge.isHidden = true
         cachedGit = nil
         closeButton.isHidden = true

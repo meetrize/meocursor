@@ -14,6 +14,8 @@ final class ProjectWallView: NSView {
     var onCommitOnly: ((String) -> Void)?
     /// Command Palette「Git: Push」.
     var onCommitAndPush: ((String) -> Void)?
+    /// Sequential generate → commit → push.
+    var onGenerateCommitPushAll: ((String) -> Void)?
     /// Force card status back to idle when scan detection is wrong / sticky.
     var onSetProjectNormal: ((String) -> Void)?
     var onOpenHistoricalProject: ((HistoricalProject) -> Void)?
@@ -561,6 +563,9 @@ final class ProjectWallView: NSView {
         let push: () -> Void = { [weak self] in
             self?.onCommitAndPush?(id)
         }
+        let allInOne: () -> Void = { [weak self] in
+            self?.onGenerateCommitPushAll?(id)
+        }
         if let list = view as? ProjectListItemView {
             list.onClick = click
             list.onContinue = cont
@@ -568,6 +573,7 @@ final class ProjectWallView: NSView {
             list.onGenerateCommit = gen
             list.onCommitOnly = commit
             list.onCommitPush = push
+            list.onGenerateCommitPushAll = allInOne
         } else if let card = view as? ProjectCardItemView {
             card.onClick = click
             card.onContinue = cont
@@ -575,6 +581,7 @@ final class ProjectWallView: NSView {
             card.onGenerateCommit = gen
             card.onCommitOnly = commit
             card.onCommitPush = push
+            card.onGenerateCommitPushAll = allInOne
         } else if let icon = view as? ProjectIconItemView {
             icon.onClick = click
             icon.onContinue = cont
@@ -582,6 +589,7 @@ final class ProjectWallView: NSView {
             icon.onGenerateCommit = gen
             icon.onCommitOnly = commit
             icon.onCommitPush = push
+            icon.onGenerateCommitPushAll = allInOne
         }
         view.menu = makeNoteMenu(projectId: project.id, label: project.label)
         applyContent(view, project: project)
@@ -633,6 +641,15 @@ final class ProjectWallView: NSView {
         pushItem.representedObject = projectId
         pushItem.isEnabled = isOpen
         menu.addItem(pushItem)
+        let allItem = NSMenuItem(
+            title: "一键：生成 → 提交 → 推送",
+            action: #selector(generateCommitPushAllFromMenu(_:)),
+            keyEquivalent: ""
+        )
+        allItem.target = self
+        allItem.representedObject = projectId
+        allItem.isEnabled = isOpen
+        menu.addItem(allItem)
         let normalItem = NSMenuItem(
             title: "置为正常",
             action: #selector(setNormalFromMenu(_:)),
@@ -695,6 +712,11 @@ final class ProjectWallView: NSView {
     @objc private func commitPushFromMenu(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String else { return }
         onCommitAndPush?(id)
+    }
+
+    @objc private func generateCommitPushAllFromMenu(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        onGenerateCommitPushAll?(id)
     }
 
     @objc private func editNoteFromMenu(_ sender: NSMenuItem) {

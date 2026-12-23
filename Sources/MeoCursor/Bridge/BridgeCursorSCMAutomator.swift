@@ -137,6 +137,59 @@ enum BridgeCursorSCMAutomator {
         }
     }
 
+    /// Sequential pipeline: Generate → wait for AI message → Commit All → Push.
+    /// Each step starts only after the previous completion callback fires.
+    static func generateCommitPushPipeline(
+        projectLabel: String,
+        root: URL,
+        onProgress: ((String) -> Void)? = nil,
+        completion: @escaping (Result<[String: Any], SCMError>) -> Void
+    ) {
+        let report: (String) -> Void = { text in
+            DispatchQueue.main.async { onProgress?(text) }
+        }
+
+        report("① 生成提交消息…")
+        generateCommitMessage(projectLabel: projectLabel, root: root) { genResult in
+            if case .failure(let err) = genResult {
+                completion(.failure(err))
+                return
+            }
+
+            // Palette only kicks off Cursor AI — wait for the SCM message box to fill.
+            report("① 已触发生成，等待填入消息…")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8.0) {
+                report("② 提交（Git: Commit All）…")
+                commitViaPalette(projectLabel: projectLabel, root: root) { commitResult in
+                    switch commitResult {
+                    case .failure(let err):
+                        completion(.failure(err))
+                    case .success(let commitData):
+                        report("③ 推送（Git: Push）…")
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                            pushViaPalette(projectLabel: projectLabel, root: root) { pushResult in
+                                switch pushResult {
+                                case .failure(let err):
+                                    completion(.failure(err))
+                                case .success(let pushData):
+                                    var merged = commitData
+                                    merged["pushMode"] = pushData["pushMode"] ?? "palette_git_push"
+                                    if let hash = pushData["commitHash"] as? String, !hash.isEmpty {
+                                        merged["commitHash"] = hash
+                                    }
+                                    if let branch = pushData["branch"] as? String, !branch.isEmpty {
+                                        merged["branch"] = branch
+                                    }
+                                    completion(.success(merged))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// Focus workspace and run Command Palette「Git: Push」.
     static func pushViaPalette(
         projectLabel: String,
