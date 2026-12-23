@@ -53,6 +53,8 @@ struct ProjectGitSummary: Equatable {
     var hasConflict: Bool
     /// Recent `git log --oneline` lines for card hover tip (newest first).
     var recentLogLines: [String] = []
+    /// GitHub commit URL prefix, e.g. `https://github.com/owner/repo/commit` (nil if not GitHub).
+    var githubCommitBaseURL: String? = nil
 
     /// Compact fragment for card / list meta, e.g. `main · 3 文件 · +12 −4 · ↑1`.
     var cardFragment: String {
@@ -100,6 +102,12 @@ struct ProjectGitSummary: Equatable {
             lines.append(contentsOf: recentLogLines)
         }
         return lines.joined(separator: "\n")
+    }
+
+    func githubCommitURL(forShortHash hash: String) -> URL? {
+        let h = hash.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !h.isEmpty, let base = githubCommitBaseURL, !base.isEmpty else { return nil }
+        return URL(string: "\(base)/\(h)")
     }
 }
 

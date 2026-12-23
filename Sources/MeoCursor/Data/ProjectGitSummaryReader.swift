@@ -90,7 +90,8 @@ final class ProjectGitSummaryReader {
             ahead: ahead,
             behind: behind,
             hasConflict: hasConflict,
-            recentLogLines: recentLog(root: root, limit: 12)
+            recentLogLines: recentLog(root: root, limit: 12),
+            githubCommitBaseURL: githubCommitBaseURL(root: root)
         )
     }
 
@@ -105,6 +106,44 @@ final class ProjectGitSummaryReader {
             .split(separator: "\n", omittingEmptySubsequences: true)
             .map { String($0).trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
+    }
+
+    /// Resolve `origin` (or first remote) into `https://github.com/owner/repo/commit`.
+    private func githubCommitBaseURL(root: URL) -> String? {
+        let raw = BridgeGitService.runGit(root: root, args: ["remote", "get-url", "origin"])
+            ?? BridgeGitService.runGit(root: root, args: ["remote", "get-url", "upstream"])
+        guard let raw else { return nil }
+        return Self.parseGitHubCommitBase(from: raw.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    /// Supports `git@github.com:o/r.git`, `ssh://git@github.com/o/r.git`, `https://github.com/o/r.git`.
+    static func parseGitHubCommitBase(from remote: String) -> String? {
+        let s = remote.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty else { return nil }
+
+        if s.hasPrefix("git@") {
+            // git@github.com:owner/repo.git
+            guard let at = s.firstIndex(of: "@"), let colon = s[at...].firstIndex(of: ":") else { return nil }
+            let host = String(s[s.index(after: at)..<colon]).lowercased()
+            guard host == "github.com" || host.hasSuffix(".github.com") else { return nil }
+            var path = String(s[s.index(after: colon)...])
+            if path.hasSuffix(".git") { path = String(path.dropLast(4)) }
+            guard path.contains("/") else { return nil }
+            return "https://github.com/\(path)/commit"
+        }
+
+        // ssh://git@github.com/owner/repo.git  or  https://github.com/owner/repo.git
+        let normalized = s.hasPrefix("ssh://git@")
+            ? "https://" + String(s.dropFirst("ssh://git@".count))
+            : s
+        guard let url = URL(string: normalized), let host = url.host?.lowercased() else { return nil }
+        guard host == "github.com" || host.hasSuffix(".github.com") else { return nil }
+        var parts = url.path.split(separator: "/").map(String.init).filter { !$0.isEmpty }
+        guard parts.count >= 2 else { return nil }
+        if parts[1].hasSuffix(".git") {
+            parts[1] = String(parts[1].dropLast(4))
+        }
+        return "https://github.com/\(parts[0])/\(parts[1])/commit"
     }
 
     private func numstatTotals(root: URL) -> (Int, Int) {

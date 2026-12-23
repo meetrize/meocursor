@@ -940,15 +940,20 @@ private final class GitHistoryPopoverController: NSViewController {
 
     private func makeCommitRow(line: String, showDivider: Bool) -> NSView {
         let (hash, message) = splitCommitLine(line)
-        let row = NSView()
+        let commitURL = summary.githubCommitURL(forShortHash: hash)
+        let row = GitCommitHistoryRowView()
         row.translatesAutoresizingMaskIntoConstraints = false
+        row.commitURL = commitURL
+        row.toolTip = commitURL.map { "在 GitHub 打开\n\($0.absoluteString)" }
+            ?? "当前远程不是 GitHub，无法打开网页"
 
         let hashLabel = NSTextField(labelWithString: hash)
         hashLabel.font = Theme.monoFont(size: 11)
-        hashLabel.textColor = Theme.idle
+        hashLabel.textColor = commitURL == nil ? Theme.secondaryText : Theme.idle
         hashLabel.setContentHuggingPriority(.required, for: .horizontal)
         hashLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         hashLabel.translatesAutoresizingMaskIntoConstraints = false
+        hashLabel.isSelectable = false
 
         let msgLabel = NSTextField(labelWithString: message.isEmpty ? line : message)
         msgLabel.font = Theme.bodyFont(size: 12)
@@ -957,8 +962,19 @@ private final class GitHistoryPopoverController: NSViewController {
         msgLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         msgLabel.translatesAutoresizingMaskIntoConstraints = false
 
+        let linkIcon = NSImageView()
+        linkIcon.translatesAutoresizingMaskIntoConstraints = false
+        linkIcon.isHidden = commitURL == nil
+        if #available(macOS 11.0, *), commitURL != nil {
+            let base = NSImage(systemSymbolName: "arrow.up.right.square", accessibilityDescription: "打开 GitHub")
+            let config = NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)
+            linkIcon.image = base?.withSymbolConfiguration(config)
+            linkIcon.contentTintColor = Theme.secondaryText
+        }
+
         row.addSubview(hashLabel)
         row.addSubview(msgLabel)
+        row.addSubview(linkIcon)
 
         var constraints: [NSLayoutConstraint] = [
             hashLabel.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 4),
@@ -967,7 +983,13 @@ private final class GitHistoryPopoverController: NSViewController {
 
             msgLabel.leadingAnchor.constraint(equalTo: hashLabel.trailingAnchor, constant: 8),
             msgLabel.centerYAnchor.constraint(equalTo: hashLabel.centerYAnchor),
-            msgLabel.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -4),
+            msgLabel.trailingAnchor.constraint(equalTo: linkIcon.leadingAnchor, constant: -6),
+
+            linkIcon.centerYAnchor.constraint(equalTo: hashLabel.centerYAnchor),
+            linkIcon.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -4),
+            linkIcon.widthAnchor.constraint(equalToConstant: 14),
+            linkIcon.heightAnchor.constraint(equalToConstant: 14),
+
             row.heightAnchor.constraint(greaterThanOrEqualToConstant: showDivider ? 34 : 32),
         ]
 
@@ -998,6 +1020,59 @@ private final class GitHistoryPopoverController: NSViewController {
             .trimmingCharacters(in: .whitespaces)
         return (hash, message)
     }
+}
+
+/// Clickable commit row — opens GitHub commit page when `commitURL` is set.
+private final class GitCommitHistoryRowView: NSView {
+    var commitURL: URL?
+
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    /// Claim all hits so nested labels don't swallow the click.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        frame.contains(point) ? self : nil
+    }
+
+    override func resetCursorRects() {
+        guard commitURL != nil else { return }
+        addCursorRect(bounds, cursor: .pointingHand)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let commitURL else { return }
+        NSWorkspace.shared.open(commitURL)
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        if commitURL != nil {
+            layer?.backgroundColor = Theme.background.cgColor
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        layer?.backgroundColor = nil
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach { removeTrackingArea($0) }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.cornerRadius = 4
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 }
 
 private func metaLine(_ project: CursorProject) -> String {
