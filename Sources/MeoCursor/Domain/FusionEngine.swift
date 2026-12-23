@@ -241,17 +241,12 @@ enum FusionEngine {
             presence = .running(projects: projects.count)
         }
 
-        // After Cmd+Q the list should be empty — don't keep「历史项目」ghost cards
-        // while Cursor itself is gone. Historical reopen is available again once Cursor runs.
-        let historical: [HistoricalProject]
-        if process.cursorProcessDetected {
-            historical = RecentProjectsReader.historicalProjects(
-                excludingOpenLabels: openLabels,
-                limit: MCConfig.maxHistoricalProjects
-            )
-        } else {
-            historical = []
-        }
+        // Always show Cursor recent folders so users can relaunch a workspace
+        // even when the Cursor process itself is not running.
+        let historical = RecentProjectsReader.historicalProjects(
+            excludingOpenLabels: openLabels,
+            limit: MCConfig.maxHistoricalProjects
+        )
 
         writeSignalCrumb(signalLines)
 

@@ -334,7 +334,7 @@ final class ProjectWallView: NSView {
             scroll.isHidden = true
             switch snapshot.presence {
             case .notRunning:
-                emptyLabel.stringValue = "未检测到 Cursor"
+                emptyLabel.stringValue = "暂无历史项目"
             case .runningNoWorkspace:
                 emptyLabel.stringValue = "正在扫描工作区…"
             case .running:
@@ -445,7 +445,13 @@ final class ProjectWallView: NSView {
         }
 
         if !historicalRows.isEmpty {
-            let label = NSTextField(labelWithString: "历史项目")
+            let title: String
+            if case .notRunning = presence {
+                title = "历史项目 · 点击用 Cursor 打开"
+            } else {
+                title = "历史项目"
+            }
+            let label = NSTextField(labelWithString: title)
             label.font = Theme.monoFont(size: 11)
             label.textColor = Theme.secondaryText
             document.addSubview(label)
