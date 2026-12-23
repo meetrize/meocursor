@@ -702,37 +702,92 @@ private func gitMetaColor(_ git: ProjectGitSummary?) -> NSColor {
     return Theme.secondaryText
 }
 
-/// Click-to-show git history (transient popover). Shared by list + card badges.
+/// Click-to-show git history. Shared by list + card badges.
+/// Uses a resizable floating panel (NSPopover cannot be user-resized).
 private enum GitHistoryPopover {
-    private static var active: NSPopover?
+    private static var activePanel: NSPanel?
 
     static func show(from button: NSButton, summary: ProjectGitSummary) {
-        if let active, active.isShown {
-            active.performClose(nil)
-            self.active = nil
+        if let panel = activePanel, panel.isVisible {
+            panel.close()
+            activePanel = nil
             return
         }
 
-        let width: CGFloat = 380
-        let height: CGFloat = 300
-        let host = GitHistoryPopoverController(summary: summary, width: width)
-        let pop = NSPopover()
-        pop.contentViewController = host
-        pop.contentSize = NSSize(width: width, height: height)
-        pop.behavior = .transient
-        pop.animates = true
-        active = pop
-        pop.show(relativeTo: button.bounds, of: button, preferredEdge: .maxY)
+        let width: CGFloat = 400
+        let height: CGFloat = 340
+        let host = GitHistoryPopoverController(summary: summary)
+
+        let panel = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: width, height: height),
+            styleMask: [.titled, .closable, .resizable, .utilityWindow],
+            backing: .buffered,
+            defer: false
+        )
+        panel.title = "提交历史"
+        panel.isFloatingPanel = true
+        panel.becomesKeyOnlyIfNeeded = false
+        panel.level = .floating
+        panel.hidesOnDeactivate = true
+        panel.isReleasedWhenClosed = false
+        panel.minSize = NSSize(width: 300, height: 220)
+        panel.contentViewController = host
+        panel.setContentSize(NSSize(width: width, height: height))
+
+        if let window = button.window {
+            let buttonRect = button.convert(button.bounds, to: nil)
+            let screenRect = window.convertToScreen(buttonRect)
+            var origin = NSPoint(x: screenRect.minX, y: screenRect.maxY + 6)
+            if let screen = window.screen ?? NSScreen.main {
+                let visible = screen.visibleFrame
+                origin.x = min(max(origin.x, visible.minX + 8), visible.maxX - width - 8)
+                // Prefer below the badge; if no room, place above.
+                if origin.y + height > visible.maxY {
+                    origin.y = screenRect.minY - height - 6
+                }
+                origin.y = min(max(origin.y, visible.minY + 8), visible.maxY - height - 8)
+            }
+            panel.setFrameOrigin(origin)
+        }
+
+        panel.makeKeyAndOrderFront(nil)
+        activePanel = panel
+
+        let center = NotificationCenter.default
+        center.addObserver(
+            forName: NSWindow.willCloseNotification,
+            object: panel,
+            queue: .main
+        ) { _ in
+            cleanup(panel)
+        }
+        // Click elsewhere in MeoCursor (or any other window) → resign key → close.
+        center.addObserver(
+            forName: NSWindow.didResignKeyNotification,
+            object: panel,
+            queue: .main
+        ) { [weak panel] _ in
+            guard let panel, activePanel === panel else { return }
+            panel.close()
+        }
     }
+
+    private static func cleanup(_ panel: NSPanel) {
+        if activePanel === panel { activePanel = nil }
+        GitCommitQuickTip.hide()
+    }
+}
+
+private final class FlippedClipDocument: NSView {
+    override var isFlipped: Bool { true }
 }
 
 private final class GitHistoryPopoverController: NSViewController {
     private let summary: ProjectGitSummary
-    private let panelWidth: CGFloat
+    private weak var scrollView: NSScrollView?
 
-    init(summary: ProjectGitSummary, width: CGFloat) {
+    init(summary: ProjectGitSummary) {
         self.summary = summary
-        self.panelWidth = width
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -740,7 +795,7 @@ private final class GitHistoryPopoverController: NSViewController {
     required init?(coder: NSCoder) { fatalError() }
 
     override func loadView() {
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: panelWidth, height: 300))
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 340))
         root.wantsLayer = true
         root.layer?.backgroundColor = Theme.panel.cgColor
 
@@ -754,7 +809,7 @@ private final class GitHistoryPopoverController: NSViewController {
         rule.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(rule)
 
-        let sectionLabel = NSTextField(labelWithString: "最近提交")
+        let sectionLabel = NSTextField(labelWithString: "最近提交 · 悬停看全文 · 点击打开 GitHub")
         sectionLabel.font = Theme.titleFont(size: 11)
         sectionLabel.textColor = Theme.secondaryText
         sectionLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -767,8 +822,10 @@ private final class GitHistoryPopoverController: NSViewController {
         scroll.borderType = .noBorder
         scroll.drawsBackground = false
         scroll.translatesAutoresizingMaskIntoConstraints = false
+        scrollView = scroll
 
-        let document = NSView()
+        // Flipped document so newest commits are at the visual top (not scrolled to bottom).
+        let document = FlippedClipDocument()
         document.translatesAutoresizingMaskIntoConstraints = false
         let stack = NSStackView()
         stack.orientation = .vertical
@@ -825,6 +882,23 @@ private final class GitHistoryPopoverController: NSViewController {
             stack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -8),
             stack.widthAnchor.constraint(equalTo: document.widthAnchor, constant: -20),
         ])
+    }
+
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        scrollToTop()
+        // Layout settles one run-loop later for Auto Layout document height.
+        DispatchQueue.main.async { [weak self] in
+            self?.scrollToTop()
+        }
+    }
+
+    private func scrollToTop() {
+        guard let scroll = scrollView, let document = scroll.documentView else { return }
+        document.layoutSubtreeIfNeeded()
+        scroll.layoutSubtreeIfNeeded()
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: 0))
+        scroll.reflectScrolledClipView(scroll.contentView)
     }
 
     private func makeHeader() -> NSView {
@@ -940,12 +1014,12 @@ private final class GitHistoryPopoverController: NSViewController {
 
     private func makeCommitRow(line: String, showDivider: Bool) -> NSView {
         let (hash, message) = splitCommitLine(line)
+        let fullMessage = message.isEmpty ? line : message
         let commitURL = summary.githubCommitURL(forShortHash: hash)
         let row = GitCommitHistoryRowView()
         row.translatesAutoresizingMaskIntoConstraints = false
         row.commitURL = commitURL
-        row.toolTip = commitURL.map { "在 GitHub 打开\n\($0.absoluteString)" }
-            ?? "当前远程不是 GitHub，无法打开网页"
+        row.fullMessage = "\(hash)  \(fullMessage)"
 
         let hashLabel = NSTextField(labelWithString: hash)
         hashLabel.font = Theme.monoFont(size: 11)
@@ -955,7 +1029,7 @@ private final class GitHistoryPopoverController: NSViewController {
         hashLabel.translatesAutoresizingMaskIntoConstraints = false
         hashLabel.isSelectable = false
 
-        let msgLabel = NSTextField(labelWithString: message.isEmpty ? line : message)
+        let msgLabel = NSTextField(labelWithString: fullMessage)
         msgLabel.font = Theme.bodyFont(size: 12)
         msgLabel.textColor = Theme.primaryText
         msgLabel.lineBreakMode = .byTruncatingTail
@@ -1022,9 +1096,10 @@ private final class GitHistoryPopoverController: NSViewController {
     }
 }
 
-/// Clickable commit row — opens GitHub commit page when `commitURL` is set.
+/// Clickable commit row — hover shows full message instantly; click opens GitHub.
 private final class GitCommitHistoryRowView: NSView {
     var commitURL: URL?
+    var fullMessage: String = ""
 
     override var mouseDownCanMoveWindow: Bool { false }
 
@@ -1034,8 +1109,7 @@ private final class GitCommitHistoryRowView: NSView {
     }
 
     override func resetCursorRects() {
-        guard commitURL != nil else { return }
-        addCursorRect(bounds, cursor: .pointingHand)
+        addCursorRect(bounds, cursor: commitURL == nil ? .arrow : .pointingHand)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -1044,13 +1118,15 @@ private final class GitCommitHistoryRowView: NSView {
     }
 
     override func mouseEntered(with event: NSEvent) {
-        if commitURL != nil {
-            layer?.backgroundColor = Theme.background.cgColor
+        layer?.backgroundColor = Theme.background.cgColor
+        if !fullMessage.isEmpty {
+            GitCommitQuickTip.show(fullMessage, relativeTo: self)
         }
     }
 
     override func mouseExited(with event: NSEvent) {
         layer?.backgroundColor = nil
+        GitCommitQuickTip.hide()
     }
 
     override func updateTrackingAreas() {
@@ -1073,6 +1149,83 @@ private final class GitCommitHistoryRowView: NSView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+}
+
+/// Instant hover tip (no system tooltip delay) for full commit subject.
+private enum GitCommitQuickTip {
+    private static var panel: NSPanel?
+    private static var label: NSTextField?
+
+    static func show(_ text: String, relativeTo view: NSView) {
+        guard let window = view.window else { return }
+        let tip = ensurePanel()
+        let maxWidth: CGFloat = 420
+        label?.preferredMaxLayoutWidth = maxWidth - 20
+        label?.stringValue = text
+        label?.invalidateIntrinsicContentSize()
+        let fitting = label?.fittingSize ?? .zero
+        let contentW = min(max(fitting.width + 20, 140), maxWidth)
+        let contentH = max(fitting.height + 16, 32)
+        tip.setContentSize(NSSize(width: contentW, height: contentH))
+
+        let rowRect = view.convert(view.bounds, to: nil)
+        let screenRect = window.convertToScreen(rowRect)
+        var origin = NSPoint(x: screenRect.minX, y: screenRect.maxY + 4)
+        if let screen = window.screen ?? NSScreen.main {
+            let visible = screen.visibleFrame
+            origin.x = min(max(origin.x, visible.minX + 4), visible.maxX - contentW - 4)
+            if origin.y + contentH > visible.maxY {
+                origin.y = screenRect.minY - contentH - 4
+            }
+        }
+        tip.setFrameOrigin(origin)
+        tip.orderFront(nil)
+    }
+
+    static func hide() {
+        panel?.orderOut(nil)
+    }
+
+    private static func ensurePanel() -> NSPanel {
+        if let panel { return panel }
+        let p = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 200, height: 32),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        p.isFloatingPanel = true
+        p.level = .floating + 1
+        p.hasShadow = true
+        p.backgroundColor = .clear
+        p.isOpaque = false
+        p.hidesOnDeactivate = true
+        p.ignoresMouseEvents = true
+
+        let box = NSView(frame: .zero)
+        box.wantsLayer = true
+        box.layer?.backgroundColor = Theme.primaryText.cgColor
+        box.layer?.cornerRadius = 6
+        box.autoresizingMask = [.width, .height]
+
+        let field = NSTextField(labelWithString: "")
+        field.font = Theme.bodyFont(size: 12)
+        field.textColor = Theme.panel
+        field.lineBreakMode = .byWordWrapping
+        field.maximumNumberOfLines = 6
+        field.translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(field)
+        NSLayoutConstraint.activate([
+            field.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 10),
+            field.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -10),
+            field.topAnchor.constraint(equalTo: box.topAnchor, constant: 8),
+            field.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -8),
+        ])
+        p.contentView = box
+        panel = p
+        label = field
+        return p
+    }
 }
 
 private func metaLine(_ project: CursorProject) -> String {
