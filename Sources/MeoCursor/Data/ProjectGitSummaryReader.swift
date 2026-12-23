@@ -90,22 +90,45 @@ final class ProjectGitSummaryReader {
             ahead: ahead,
             behind: behind,
             hasConflict: hasConflict,
-            recentLogLines: recentLog(root: root, limit: 12),
+            recentCommits: recentCommits(root: root, limit: 12),
             githubCommitBaseURL: githubCommitBaseURL(root: root)
         )
     }
 
-    private func recentLog(root: URL, limit: Int) -> [String] {
+    /// `%h` short / `%H` full / `%at` unix / `%ad` display date / `%s` subject — NUL-separated.
+    private func recentCommits(root: URL, limit: Int) -> [GitCommitEntry] {
         guard let text = BridgeGitService.runGit(
             root: root,
-            args: ["log", "-n", "\(limit)", "--pretty=format:%h %s"]
+            args: [
+                "log",
+                "-n", "\(limit)",
+                "--date=format:%Y-%m-%d %H:%M",
+                "--pretty=format:%h%x00%H%x00%at%x00%ad%x00%s",
+            ]
         ) else {
             return []
         }
         return text
             .split(separator: "\n", omittingEmptySubsequences: true)
-            .map { String($0).trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
+            .compactMap { line -> GitCommitEntry? in
+                let parts = String(line).split(separator: "\0", omittingEmptySubsequences: false)
+                    .map(String.init)
+                guard parts.count >= 5 else { return nil }
+                let short = parts[0].trimmingCharacters(in: .whitespaces)
+                let full = parts[1].trimmingCharacters(in: .whitespaces)
+                let unix = TimeInterval(parts[2].trimmingCharacters(in: .whitespaces))
+                let date = parts[3].trimmingCharacters(in: .whitespaces)
+                let subject = parts[4...].joined(separator: "\0")
+                    .trimmingCharacters(in: .whitespaces)
+                guard !short.isEmpty else { return nil }
+                return GitCommitEntry(
+                    shortHash: short,
+                    fullHash: full.isEmpty ? short : full,
+                    subject: subject,
+                    authoredAt: date,
+                    authoredDate: unix.map { Date(timeIntervalSince1970: $0) }
+                )
+            }
     }
 
     /// Resolve `origin` (or first remote) into `https://github.com/owner/repo/commit`.

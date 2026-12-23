@@ -41,6 +41,34 @@ enum BusyReason: Equatable {
     case both
 }
 
+/// One recent commit for the wall「git」history panel.
+struct GitCommitEntry: Equatable {
+    var shortHash: String
+    var fullHash: String
+    var subject: String
+    /// Author date, e.g. `2026-12-23 18:04`.
+    var authoredAt: String
+    /// Author instant for compact age (`1s` / `2m` / …).
+    var authoredDate: Date?
+
+    var listTitle: String { subject.isEmpty ? shortHash : subject }
+
+    var ageAbbrev: String {
+        guard let authoredDate else { return "" }
+        return RelativeTime.compactAge(authoredDate)
+    }
+
+    var hoverTooltip: String {
+        var lines: [String] = []
+        if !subject.isEmpty { lines.append(subject) }
+        if !shortHash.isEmpty { lines.append(shortHash) }
+        if !authoredAt.isEmpty { lines.append(authoredAt) }
+        let age = ageAbbrev
+        if !age.isEmpty { lines.append(age) }
+        return lines.joined(separator: "\n")
+    }
+}
+
 /// Lightweight git working-tree summary for project wall cards.
 struct ProjectGitSummary: Equatable {
     var branch: String
@@ -51,8 +79,8 @@ struct ProjectGitSummary: Equatable {
     var ahead: Int?
     var behind: Int?
     var hasConflict: Bool
-    /// Recent `git log --oneline` lines for card hover tip (newest first).
-    var recentLogLines: [String] = []
+    /// Recent commits (newest first) for the history panel.
+    var recentCommits: [GitCommitEntry] = []
     /// GitHub commit URL prefix, e.g. `https://github.com/owner/repo/commit` (nil if not GitHub).
     var githubCommitBaseURL: String? = nil
 
@@ -95,16 +123,16 @@ struct ProjectGitSummary: Equatable {
             "分支 \(branch.isEmpty ? "HEAD" : branch)",
             cardFragment,
         ]
-        if recentLogLines.isEmpty {
+        if recentCommits.isEmpty {
             lines.append("最近提交：（暂无）")
         } else {
             lines.append("最近提交：")
-            lines.append(contentsOf: recentLogLines)
+            lines.append(contentsOf: recentCommits.map(\.listTitle))
         }
         return lines.joined(separator: "\n")
     }
 
-    func githubCommitURL(forShortHash hash: String) -> URL? {
+    func githubCommitURL(forHash hash: String) -> URL? {
         let h = hash.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !h.isEmpty, let base = githubCommitBaseURL, !base.isEmpty else { return nil }
         return URL(string: "\(base)/\(h)")

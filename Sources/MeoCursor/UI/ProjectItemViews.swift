@@ -836,15 +836,15 @@ private final class GitHistoryPopoverController: NSViewController {
         scroll.documentView = document
 
         let rows: [NSView]
-        if summary.recentLogLines.isEmpty {
+        if summary.recentCommits.isEmpty {
             let empty = NSTextField(labelWithString: "暂无提交记录")
             empty.font = Theme.bodyFont(size: 12)
             empty.textColor = Theme.secondaryText
             empty.translatesAutoresizingMaskIntoConstraints = false
             rows = [empty]
         } else {
-            rows = summary.recentLogLines.enumerated().map { index, line in
-                makeCommitRow(line: line, showDivider: index < summary.recentLogLines.count - 1)
+            rows = summary.recentCommits.enumerated().map { index, commit in
+                makeCommitRow(commit: commit, showDivider: index < summary.recentCommits.count - 1)
             }
         }
         stack.setViews(rows, in: .leading)
@@ -1012,29 +1012,29 @@ private final class GitHistoryPopoverController: NSViewController {
         return parts.joined(separator: " · ")
     }
 
-    private func makeCommitRow(line: String, showDivider: Bool) -> NSView {
-        let (hash, message) = splitCommitLine(line)
-        let fullMessage = message.isEmpty ? line : message
-        let commitURL = summary.githubCommitURL(forShortHash: hash)
+    private func makeCommitRow(commit: GitCommitEntry, showDivider: Bool) -> NSView {
+        let commitURL = summary.githubCommitURL(forHash: commit.fullHash)
         let row = GitCommitHistoryRowView()
         row.translatesAutoresizingMaskIntoConstraints = false
         row.commitURL = commitURL
-        row.fullMessage = "\(hash)  \(fullMessage)"
+        row.fullMessage = commit.hoverTooltip
 
-        let hashLabel = NSTextField(labelWithString: hash)
-        hashLabel.font = Theme.monoFont(size: 11)
-        hashLabel.textColor = commitURL == nil ? Theme.secondaryText : Theme.idle
-        hashLabel.setContentHuggingPriority(.required, for: .horizontal)
-        hashLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-        hashLabel.translatesAutoresizingMaskIntoConstraints = false
-        hashLabel.isSelectable = false
-
-        let msgLabel = NSTextField(labelWithString: fullMessage)
+        let msgLabel = NSTextField(labelWithString: commit.listTitle)
         msgLabel.font = Theme.bodyFont(size: 12)
         msgLabel.textColor = Theme.primaryText
         msgLabel.lineBreakMode = .byTruncatingTail
         msgLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         msgLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let ageText = commit.ageAbbrev
+        let ageLabel = NSTextField(labelWithString: ageText)
+        ageLabel.font = Theme.monoFont(size: 11)
+        ageLabel.textColor = Theme.secondaryText
+        ageLabel.alignment = .right
+        ageLabel.isHidden = ageText.isEmpty
+        ageLabel.setContentHuggingPriority(.required, for: .horizontal)
+        ageLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        ageLabel.translatesAutoresizingMaskIntoConstraints = false
 
         let linkIcon = NSImageView()
         linkIcon.translatesAutoresizingMaskIntoConstraints = false
@@ -1046,20 +1046,21 @@ private final class GitHistoryPopoverController: NSViewController {
             linkIcon.contentTintColor = Theme.secondaryText
         }
 
-        row.addSubview(hashLabel)
         row.addSubview(msgLabel)
+        row.addSubview(ageLabel)
         row.addSubview(linkIcon)
 
         var constraints: [NSLayoutConstraint] = [
-            hashLabel.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 4),
-            hashLabel.topAnchor.constraint(equalTo: row.topAnchor, constant: 8),
-            hashLabel.bottomAnchor.constraint(equalTo: row.bottomAnchor, constant: showDivider ? -9 : -8),
+            msgLabel.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 4),
+            msgLabel.topAnchor.constraint(equalTo: row.topAnchor, constant: 8),
+            msgLabel.bottomAnchor.constraint(equalTo: row.bottomAnchor, constant: showDivider ? -9 : -8),
+            msgLabel.trailingAnchor.constraint(equalTo: ageLabel.leadingAnchor, constant: -8),
 
-            msgLabel.leadingAnchor.constraint(equalTo: hashLabel.trailingAnchor, constant: 8),
-            msgLabel.centerYAnchor.constraint(equalTo: hashLabel.centerYAnchor),
-            msgLabel.trailingAnchor.constraint(equalTo: linkIcon.leadingAnchor, constant: -6),
+            ageLabel.centerYAnchor.constraint(equalTo: msgLabel.centerYAnchor),
+            ageLabel.trailingAnchor.constraint(equalTo: linkIcon.leadingAnchor, constant: -6),
+            ageLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 28),
 
-            linkIcon.centerYAnchor.constraint(equalTo: hashLabel.centerYAnchor),
+            linkIcon.centerYAnchor.constraint(equalTo: msgLabel.centerYAnchor),
             linkIcon.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -4),
             linkIcon.widthAnchor.constraint(equalToConstant: 14),
             linkIcon.heightAnchor.constraint(equalToConstant: 14),
@@ -1082,17 +1083,6 @@ private final class GitHistoryPopoverController: NSViewController {
         }
         NSLayoutConstraint.activate(constraints)
         return row
-    }
-
-    private func splitCommitLine(_ line: String) -> (String, String) {
-        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let space = trimmed.firstIndex(of: " ") else {
-            return (trimmed, "")
-        }
-        let hash = String(trimmed[..<space])
-        let message = String(trimmed[trimmed.index(after: space)...])
-            .trimmingCharacters(in: .whitespaces)
-        return (hash, message)
     }
 }
 
