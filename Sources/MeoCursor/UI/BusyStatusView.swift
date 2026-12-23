@@ -73,6 +73,7 @@ final class BusyStatusView: NSView {
         case .stale, .idle:
             showDot(color: Theme.activityColor(activity))
         }
+        toolTip = activity.shortLabel
     }
 
     /// Compatibility with previous `PulseDotView` / feed call sites.
@@ -89,7 +90,6 @@ final class BusyStatusView: NSView {
         dotLayer.isHidden = true
         alertLayer.isHidden = true
         spinLayer.isHidden = false
-        toolTip = "忙碌"
         refreshSymbolImages()
         startSpin()
         needsLayout = true
@@ -101,7 +101,6 @@ final class BusyStatusView: NSView {
         spinLayer.isHidden = true
         dotLayer.isHidden = true
         alertLayer.isHidden = false
-        toolTip = "异常"
         refreshSymbolImages()
         needsLayout = true
     }
@@ -114,7 +113,6 @@ final class BusyStatusView: NSView {
         dotLayer.isHidden = false
         dotLayer.backgroundColor = color.cgColor
         dotLayer.opacity = 1
-        toolTip = nil
     }
 
     private func refreshSymbolImages() {

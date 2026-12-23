@@ -2,13 +2,6 @@ import AppKit
 import Foundation
 
 enum ProjectWallLayoutEngine {
-    static let boardNarrowBreakpoint: CGFloat = 380
-
-    struct HeaderFrame: Equatable {
-        var title: String
-        var frame: CGRect
-    }
-
     struct ItemFrame: Equatable {
         var projectID: String
         var frame: CGRect
@@ -16,10 +9,7 @@ enum ProjectWallLayoutEngine {
 
     struct Result: Equatable {
         var documentSize: CGSize
-        var headers: [HeaderFrame]
         var items: [ItemFrame]
-        /// Board column titles drawn as headers; empty for non-board / flat modes.
-        var usesBoardColumns: Bool
     }
 
     static func sort(_ projects: [CursorProject]) -> [CursorProject] {
@@ -50,11 +40,6 @@ enum ProjectWallLayoutEngine {
             return layoutCards(sorted, width: w, density: density, edgeInset: edgeInset)
         case .icons:
             return layoutIcons(sorted, width: w, density: density, edgeInset: edgeInset)
-        case .board:
-            if w < boardNarrowBreakpoint {
-                return layoutBoardGrouped(sorted, width: w, density: density)
-            }
-            return layoutBoardColumns(sorted, width: w, density: density)
         }
     }
 
@@ -82,7 +67,7 @@ enum ProjectWallLayoutEngine {
             return layoutCards(stubs, width: w, density: density, edgeInset: edgeInset)
         case .icons:
             return layoutIcons(stubs, width: w, density: density, edgeInset: edgeInset)
-        case .list, .board:
+        case .list:
             return layoutList(stubs, width: w, density: density, edgeInset: edgeInset)
         }
     }
@@ -110,9 +95,7 @@ enum ProjectWallLayoutEngine {
         }
         return Result(
             documentSize: CGSize(width: width, height: max(y + 8, 1)),
-            headers: [],
-            items: items,
-            usesBoardColumns: false
+            items: items
         )
     }
 
@@ -149,9 +132,7 @@ enum ProjectWallLayoutEngine {
         let height = 8 + CGFloat(rows) * cardH + CGFloat(max(0, rows - 1)) * gap + 8
         return Result(
             documentSize: CGSize(width: width, height: max(height, 1)),
-            headers: [],
-            items: items,
-            usesBoardColumns: false
+            items: items
         )
     }
 
@@ -192,100 +173,7 @@ enum ProjectWallLayoutEngine {
         let height = topPad + CGFloat(rows) * cellH + CGFloat(max(0, rows - 1)) * gap + topPad
         return Result(
             documentSize: CGSize(width: width, height: max(height, 1)),
-            headers: [],
-            items: items,
-            usesBoardColumns: false
-        )
-    }
-
-    // MARK: - Board
-
-    private static func layoutBoardColumns(
-        _ projects: [CursorProject],
-        width: CGFloat,
-        density: ProjectWallDensity
-    ) -> Result {
-        let inset: CGFloat = 8
-        let colGap: CGFloat = 8
-        let headerH: CGFloat = 22
-        let rowH = density.boardRowHeight
-        let rowGap = density.listGap
-
-        let groups = activityGroups(projects)
-        let colCount = CGFloat(max(groups.count, 1))
-        let usable = max(0, width - inset * 2 - colGap * (colCount - 1))
-        let dynamicColW = usable / colCount
-
-        var headers: [HeaderFrame] = []
-        var items: [ItemFrame] = []
-        var maxY: CGFloat = 8
-
-        for (col, group) in groups.enumerated() {
-            let x = inset + CGFloat(col) * (dynamicColW + colGap)
-            headers.append(HeaderFrame(
-                title: "\(group.0) \(group.1.count)",
-                frame: CGRect(x: x, y: 8, width: dynamicColW, height: headerH)
-            ))
-            var y = 8 + headerH + 4
-            if group.1.isEmpty {
-                maxY = max(maxY, y + 24)
-                continue
-            }
-            for p in group.1 {
-                items.append(ItemFrame(
-                    projectID: p.id,
-                    frame: CGRect(x: x, y: y, width: dynamicColW, height: rowH)
-                ))
-                y += rowH + rowGap
-            }
-            maxY = max(maxY, y)
-        }
-
-        return Result(
-            documentSize: CGSize(width: width, height: max(maxY + 8, 1)),
-            headers: headers,
-            items: items,
-            usesBoardColumns: true
-        )
-    }
-
-    private static func layoutBoardGrouped(
-        _ projects: [CursorProject],
-        width: CGFloat,
-        density: ProjectWallDensity
-    ) -> Result {
-        let inset: CGFloat = 12
-        let headerH: CGFloat = 22
-        let rowH = density.boardRowHeight
-        let gap = density.listGap
-        let groups = activityGroups(projects)
-
-        var headers: [HeaderFrame] = []
-        var items: [ItemFrame] = []
-        var y: CGFloat = 8
-
-        for group in groups {
-            guard !group.1.isEmpty else { continue }
-            headers.append(HeaderFrame(
-                title: "\(group.0) \(group.1.count)",
-                frame: CGRect(x: inset, y: y, width: max(0, width - inset * 2), height: headerH)
-            ))
-            y += headerH + 4
-            for p in group.1 {
-                items.append(ItemFrame(
-                    projectID: p.id,
-                    frame: CGRect(x: inset, y: y, width: max(0, width - inset * 2), height: rowH)
-                ))
-                y += rowH + gap
-            }
-            y += 6
-        }
-
-        return Result(
-            documentSize: CGSize(width: width, height: max(y + 8, 1)),
-            headers: headers,
-            items: items,
-            usesBoardColumns: false
+            items: items
         )
     }
 
@@ -297,25 +185,6 @@ enum ProjectWallLayoutEngine {
         case .idle: return 3
         }
     }
-
-    /// Keep 忙碌/刚停/空闲 columns; prepend 异常 only when at least one project failed.
-    private static func activityGroups(_ projects: [CursorProject]) -> [(String, [CursorProject])] {
-        let alerts = projects.filter(\.activity.isAlert)
-        let busy = projects.filter {
-            if case .busy = $0.activity { return true }
-            return false
-        }
-        let stale = projects.filter { $0.activity == .stale }
-        let idle = projects.filter { $0.activity == .idle }
-        var groups: [(String, [CursorProject])] = []
-        if !alerts.isEmpty {
-            groups.append(("异常", alerts))
-        }
-        groups.append(("忙碌", busy))
-        groups.append(("刚停", stale))
-        groups.append(("空闲", idle))
-        return groups
-    }
 }
 
 extension ProjectWallDensity {
@@ -323,7 +192,7 @@ extension ProjectWallDensity {
         switch self {
         case .comfortable: return 76
         case .regular: return 64
-        case .compact: return 52
+        case .compact: return 36
         }
     }
 
@@ -332,14 +201,6 @@ extension ProjectWallDensity {
         case .comfortable: return 8
         case .regular: return 6
         case .compact: return 4
-        }
-    }
-
-    var boardRowHeight: CGFloat {
-        switch self {
-        case .comfortable: return 56
-        case .regular: return 48
-        case .compact: return 40
         }
     }
 
@@ -352,7 +213,7 @@ extension ProjectWallDensity {
     }
 
     var cardHeight: CGFloat {
-        // Room for status + 生成/推送/继续 action row.
+        // Room for status + scm action row.
         switch self {
         case .comfortable: return 92
         case .regular: return 82

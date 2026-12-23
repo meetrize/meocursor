@@ -54,7 +54,7 @@ class ProjectClickableView: NSView {
         onGenerateCommitPushAll?()
     }
 
-    /// Split control: 一键 | ▾ — primary runs pipeline; chevron opens 生成/提交/推送.
+    /// Split control: 一键git | ▾ — primary runs pipeline; chevron opens 继续/生成/提交/推送.
     @objc func scmSplitClicked(_ sender: NSSegmentedControl) {
         switch sender.selectedSegment {
         case 0:
@@ -69,6 +69,7 @@ class ProjectClickableView: NSView {
     func showSCMMoreMenu(from control: NSView) {
         let menu = NSMenu()
         let items: [(String, Selector)] = [
+            ("继续", #selector(continueTapped)),
             ("生成", #selector(generateCommitTapped)),
             ("提交", #selector(commitOnlyTapped)),
             ("推送", #selector(commitPushTapped)),
@@ -77,6 +78,9 @@ class ProjectClickableView: NSView {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
             item.target = self
             menu.addItem(item)
+            if title == "继续" {
+                menu.addItem(.separator())
+            }
         }
         // Anchor under the chevron (right edge).
         let point = NSPoint(x: max(0, control.bounds.width - 8), y: 0)
@@ -94,10 +98,10 @@ class ProjectClickableView: NSView {
         return btn
     }
 
-    /// 「一键」+ 下拉三角：默认只露一键，▾ 展开生成/提交/推送。
+    /// 「一键git」+ 下拉三角：▾ 展开继续 / 生成 / 提交 / 推送。
     static func makeSCMSplitControl() -> NSSegmentedControl {
         let control = NSSegmentedControl(
-            labels: ["一键", ""],
+            labels: ["一键git", ""],
             trackingMode: .momentary,
             target: nil,
             action: nil
@@ -109,8 +113,8 @@ class ProjectClickableView: NSView {
             "串行：生成 → 等待填入 → 提交 → 推送（上一步完成才做下一步）",
             forSegment: 0
         )
-        control.setToolTip("更多：生成 / 提交 / 推送", forSegment: 1)
-        control.setWidth(40, forSegment: 0)
+        control.setToolTip("更多：继续 / 生成 / 提交 / 推送", forSegment: 1)
+        control.setWidth(56, forSegment: 0)
         control.setWidth(20, forSegment: 1)
         if #available(macOS 11.0, *) {
             let base = NSImage(
@@ -153,12 +157,14 @@ class ProjectClickableView: NSView {
     }
 
     /// Icon-only close control shared by list / card / icon cells.
+    /// Use a larger `pointSize` (e.g. 18) when the button spans two content rows.
     static func makeCloseIconButton(pointSize: CGFloat = 14) -> NSButton {
         let btn = NSButton(frame: .zero)
         btn.bezelStyle = .inline
         btn.isBordered = false
         btn.imagePosition = .imageOnly
         btn.toolTip = "关闭该项目的 Cursor 窗口"
+        btn.focusRingType = .none
         btn.setContentHuggingPriority(.required, for: .horizontal)
         btn.setContentCompressionResistancePriority(.required, for: .horizontal)
         if #available(macOS 11.0, *) {
@@ -188,29 +194,30 @@ class ProjectClickableView: NSView {
     }
 }
 
-// MARK: - List / board row (full-width bar)
+// MARK: - List row (full-width bar)
 
 final class ProjectListItemView: ProjectClickableView {
     private let nameLabel = NSTextField(labelWithString: "")
-    private let statusLabel = NSTextField(labelWithString: "")
     private let metaLabel = NSTextField(labelWithString: "")
     private let statusMark = BusyStatusView()
-    private let continueButton: NSButton
     private let scmSplit: NSSegmentedControl
     private let gitBadge: NSButton
     private let closeButton: NSButton
+    private let top = NSStackView()
+    private let metaRow = NSStackView()
+    private let content = NSStackView()
     private let stack = NSStackView()
+    /// Pushes 一键git + close to the trailing edge (avoids NSStackView trailing-gravity quirks).
+    private let flexSpacer = NSView()
+    private var statusHeightConstraint: NSLayoutConstraint!
+    private var closeHeightConstraint: NSLayoutConstraint!
     private var compact = false
     private var cachedGit: ProjectGitSummary?
 
     override init(frame frameRect: NSRect) {
-        continueButton = ProjectClickableView.makeSmallActionButton(
-            title: "继续",
-            tooltip: "向该项目的 Cursor 对话框发送「继续」"
-        )
         scmSplit = ProjectClickableView.makeSCMSplitControl()
         gitBadge = ProjectClickableView.makeGitBadgeButton()
-        closeButton = ProjectClickableView.makeCloseIconButton()
+        closeButton = ProjectClickableView.makeCloseIconButton(pointSize: 18)
         super.init(frame: frameRect)
         wantsLayer = true
         layer?.backgroundColor = Theme.panel.cgColor
@@ -221,13 +228,12 @@ final class ProjectListItemView: ProjectClickableView {
         nameLabel.font = Theme.titleFont(size: 15)
         nameLabel.textColor = Theme.primaryText
         nameLabel.lineBreakMode = .byTruncatingTail
-        statusLabel.font = Theme.monoFont(size: 11)
+        nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         metaLabel.font = Theme.monoFont(size: 11)
         metaLabel.textColor = Theme.secondaryText
         metaLabel.lineBreakMode = .byTruncatingTail
+        metaLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        continueButton.target = self
-        continueButton.action = #selector(continueTapped)
         scmSplit.target = self
         scmSplit.action = #selector(scmSplitClicked(_:))
         gitBadge.target = self
@@ -236,37 +242,51 @@ final class ProjectListItemView: ProjectClickableView {
         closeButton.target = self
         closeButton.action = #selector(closeTapped)
 
-        let top = NSStackView(views: [
-            nameLabel, NSView(), scmSplit, continueButton, statusMark, statusLabel, closeButton,
-        ])
+        top.setViews([nameLabel], in: .leading)
         top.orientation = .horizontal
         top.alignment = .centerY
         top.spacing = 6
+        top.setContentHuggingPriority(.defaultHigh, for: .horizontal)
 
-        let metaRow = NSStackView(views: [gitBadge, metaLabel])
+        metaRow.setViews([gitBadge, metaLabel], in: .leading)
         metaRow.orientation = .horizontal
         metaRow.alignment = .centerY
         metaRow.spacing = 6
-        metaLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        stack.setViews([top, metaRow], in: .leading)
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 4
+        content.setViews([top, metaRow], in: .leading)
+        content.orientation = .vertical
+        content.alignment = .leading
+        content.spacing = 4
+        content.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        content.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        flexSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        flexSpacer.setContentCompressionResistancePriority(.fittingSizeCompression, for: .horizontal)
+
+        scmSplit.setContentHuggingPriority(.required, for: .horizontal)
+        closeButton.setContentHuggingPriority(.required, for: .horizontal)
+
+        // Single leading gravity + flex spacer: status | content | flex | 一键git | close
+        stack.orientation = .horizontal
+        stack.alignment = .centerY
+        stack.spacing = 8
+        stack.setViews([statusMark, content, flexSpacer, scmSplit, closeButton], in: .leading)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
 
+        statusHeightConstraint = statusMark.heightAnchor.constraint(equalToConstant: 40)
+        closeHeightConstraint = closeButton.heightAnchor.constraint(equalToConstant: 40)
+
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
             stack.centerYAnchor.constraint(equalTo: centerYAnchor),
-            metaRow.trailingAnchor.constraint(equalTo: stack.trailingAnchor),
-            statusMark.widthAnchor.constraint(equalToConstant: 12),
-            statusMark.heightAnchor.constraint(equalToConstant: 12),
+            statusMark.widthAnchor.constraint(equalToConstant: 18),
+            statusHeightConstraint,
             gitBadge.widthAnchor.constraint(greaterThanOrEqualToConstant: 28),
             gitBadge.heightAnchor.constraint(equalToConstant: 18),
-            closeButton.widthAnchor.constraint(equalToConstant: 18),
-            closeButton.heightAnchor.constraint(equalToConstant: 18),
+            closeButton.widthAnchor.constraint(equalToConstant: 28),
+            closeHeightConstraint,
         ])
     }
 
@@ -278,23 +298,41 @@ final class ProjectListItemView: ProjectClickableView {
         GitHistoryPopover.show(from: gitBadge, summary: git)
     }
 
+    /// Compact / strip = single row (git sits beside the title). Comfortable / regular = two rows.
+    private func applyRowMode(compact: Bool, strip: Bool) {
+        let single = compact || strip
+        if single {
+            if gitBadge.superview !== top {
+                gitBadge.removeFromSuperview()
+                top.addArrangedSubview(gitBadge)
+            }
+            metaRow.isHidden = true
+            metaLabel.isHidden = true
+            content.spacing = 0
+            statusHeightConstraint.constant = strip ? 20 : 28
+            closeHeightConstraint.constant = strip ? 20 : 28
+        } else {
+            if gitBadge.superview !== metaRow {
+                gitBadge.removeFromSuperview()
+                metaRow.insertArrangedSubview(gitBadge, at: 0)
+            }
+            metaLabel.isHidden = false
+            content.spacing = 4
+            statusHeightConstraint.constant = 40
+            closeHeightConstraint.constant = 40
+        }
+    }
+
     func apply(_ project: CursorProject, selected: Bool, compact: Bool, strip: Bool = false) {
         self.compact = compact || strip
+        applyRowMode(compact: compact, strip: strip)
+
         let title = Preferences.projectDisplayTitle(label: project.label, projectId: project.id)
         nameLabel.stringValue = title
         nameLabel.font = Theme.titleFont(size: strip ? 11 : (compact ? 13 : 15))
-        statusLabel.stringValue = project.activity.shortLabel
-        statusLabel.textColor = Theme.activityColor(project.activity)
-        statusLabel.isHidden = strip
-        continueButton.isHidden = strip
+        statusMark.isHidden = strip
         scmSplit.isHidden = strip
         closeButton.isHidden = false
-        if project.activity.isAlert {
-            continueButton.contentTintColor = Theme.alert
-        } else {
-            continueButton.contentTintColor = nil
-        }
-        metaLabel.isHidden = compact || strip
         metaLabel.stringValue = metaLine(project)
         metaLabel.textColor = gitMetaColor(project.git)
         toolTip = projectTooltip(project)
@@ -307,9 +345,8 @@ final class ProjectListItemView: ProjectClickableView {
             cachedGit = nil
             gitBadge.isHidden = true
         }
-        // Second row: git badge (+ meta text when not compact).
-        if let metaRow = gitBadge.superview {
-            metaRow.isHidden = strip || (gitBadge.isHidden && metaLabel.isHidden)
+        if !compact && !strip {
+            metaRow.isHidden = gitBadge.isHidden && metaLabel.isHidden
         }
 
         statusMark.apply(activity: project.activity)
@@ -317,10 +354,10 @@ final class ProjectListItemView: ProjectClickableView {
 
         // Tighten horizontal padding in ~100pt strip.
         for c in constraints where c.firstAttribute == .leading && c.firstItem as? NSView == stack {
-            c.constant = strip ? 4 : 12
+            c.constant = strip ? 4 : 10
         }
         for c in constraints where c.firstAttribute == .trailing && c.firstItem as? NSView == stack {
-            c.constant = strip ? -4 : -12
+            c.constant = strip ? -4 : -10
         }
     }
 }
@@ -330,10 +367,8 @@ final class ProjectListItemView: ProjectClickableView {
 final class ProjectCardItemView: ProjectClickableView {
     private let glyph = NSTextField(labelWithString: "")
     private let nameLabel = NSTextField(labelWithString: "")
-    private let statusLabel = NSTextField(labelWithString: "")
     private let metaLabel = NSTextField(labelWithString: "")
     private let statusMark = BusyStatusView()
-    private let continueButton: NSButton
     private let scmSplit: NSSegmentedControl
     private let gitBadge: NSButton
     private let closeButton: NSButton
@@ -342,13 +377,9 @@ final class ProjectCardItemView: ProjectClickableView {
     private var cachedGit: ProjectGitSummary?
 
     override init(frame frameRect: NSRect) {
-        continueButton = ProjectClickableView.makeSmallActionButton(
-            title: "继续",
-            tooltip: "向该项目的 Cursor 对话框发送「继续」"
-        )
         scmSplit = ProjectClickableView.makeSCMSplitControl()
         gitBadge = ProjectClickableView.makeGitBadgeButton()
-        closeButton = ProjectClickableView.makeCloseIconButton()
+        closeButton = ProjectClickableView.makeCloseIconButton(pointSize: 18)
         super.init(frame: frameRect)
         wantsLayer = true
         layer?.backgroundColor = Theme.panel.cgColor
@@ -372,16 +403,11 @@ final class ProjectCardItemView: ProjectClickableView {
         nameLabel.lineBreakMode = .byTruncatingTail
         nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        statusLabel.font = Theme.monoFont(size: 11)
-        statusLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
-
         metaLabel.font = Theme.monoFont(size: 10)
         metaLabel.textColor = Theme.secondaryText
         metaLabel.lineBreakMode = .byTruncatingTail
         metaLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        continueButton.target = self
-        continueButton.action = #selector(continueTapped)
         scmSplit.target = self
         scmSplit.action = #selector(scmSplitClicked(_:))
         gitBadge.target = self
@@ -390,8 +416,8 @@ final class ProjectCardItemView: ProjectClickableView {
         closeButton.target = self
         closeButton.action = #selector(closeTapped)
 
-        // Title row: glyph + name + close
-        let titleRow = NSStackView(views: [glyphBox, nameLabel, closeButton])
+        // Title row: glyph + name
+        let titleRow = NSStackView(views: [glyphBox, nameLabel])
         titleRow.orientation = .horizontal
         titleRow.alignment = .centerY
         titleRow.spacing = 8
@@ -402,33 +428,33 @@ final class ProjectCardItemView: ProjectClickableView {
         metaRow.alignment = .centerY
         metaRow.spacing = 6
 
-        // Action row: status + scm split + continue
-        let actionSpacer = NSView()
-        actionSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let actionRow = NSStackView(views: [
-            statusMark, statusLabel, actionSpacer, scmSplit, continueButton,
-        ])
-        actionRow.orientation = .horizontal
-        actionRow.alignment = .centerY
-        actionRow.spacing = 6
+        let body = NSStackView(views: [titleRow, metaRow])
+        body.orientation = .vertical
+        body.alignment = .leading
+        body.spacing = 6
+        body.distribution = .equalSpacing
+        body.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        body.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        rootStack.setViews([titleRow, metaRow, actionRow], in: .leading)
-        rootStack.orientation = .vertical
-        rootStack.alignment = .leading
-        rootStack.spacing = 6
-        rootStack.distribution = .equalSpacing
+        let flexSpacer = NSView()
+        flexSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        flexSpacer.setContentCompressionResistancePriority(.fittingSizeCompression, for: .horizontal)
+        scmSplit.setContentHuggingPriority(.required, for: .horizontal)
+        closeButton.setContentHuggingPriority(.required, for: .horizontal)
+
+        // status | body | flex | 一键git | close
+        rootStack.orientation = .horizontal
+        rootStack.alignment = .centerY
+        rootStack.spacing = 8
+        rootStack.setViews([statusMark, body, flexSpacer, scmSplit, closeButton], in: .leading)
         rootStack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(rootStack)
 
         NSLayoutConstraint.activate([
             rootStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            rootStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            rootStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             rootStack.topAnchor.constraint(equalTo: topAnchor, constant: 10),
             rootStack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
-
-            titleRow.trailingAnchor.constraint(equalTo: rootStack.trailingAnchor),
-            metaRow.trailingAnchor.constraint(equalTo: rootStack.trailingAnchor),
-            actionRow.trailingAnchor.constraint(equalTo: rootStack.trailingAnchor),
 
             glyphBox.widthAnchor.constraint(equalToConstant: 32),
             glyphBox.heightAnchor.constraint(equalToConstant: 32),
@@ -437,13 +463,12 @@ final class ProjectCardItemView: ProjectClickableView {
             glyph.leadingAnchor.constraint(greaterThanOrEqualTo: glyphBox.leadingAnchor, constant: 2),
             glyph.trailingAnchor.constraint(lessThanOrEqualTo: glyphBox.trailingAnchor, constant: -2),
 
-            statusMark.widthAnchor.constraint(equalToConstant: 12),
-            statusMark.heightAnchor.constraint(equalToConstant: 12),
+            statusMark.widthAnchor.constraint(equalToConstant: 18),
+            statusMark.heightAnchor.constraint(equalToConstant: 44),
             gitBadge.widthAnchor.constraint(greaterThanOrEqualToConstant: 28),
             gitBadge.heightAnchor.constraint(equalToConstant: 18),
-            closeButton.widthAnchor.constraint(equalToConstant: 18),
-            closeButton.heightAnchor.constraint(equalToConstant: 18),
-            continueButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            closeButton.widthAnchor.constraint(equalToConstant: 28),
+            closeButton.heightAnchor.constraint(equalToConstant: 44),
         ])
     }
 
@@ -456,7 +481,6 @@ final class ProjectCardItemView: ProjectClickableView {
     }
 
     func apply(_ project: CursorProject, selected: Bool) {
-        continueButton.isHidden = false
         scmSplit.isHidden = false
         closeButton.isHidden = false
         statusMark.isHidden = false
@@ -465,12 +489,9 @@ final class ProjectCardItemView: ProjectClickableView {
         glyph.stringValue = ProjectNameGlyph.abbreviation(project.label)
         nameLabel.stringValue = Preferences.projectDisplayTitle(label: project.label, projectId: project.id)
         nameLabel.textColor = Theme.primaryText
-        statusLabel.stringValue = project.activity.shortLabel
-        statusLabel.textColor = Theme.activityColor(project.activity)
         metaLabel.stringValue = metaLine(project)
         metaLabel.textColor = gitMetaColor(project.git)
         toolTip = projectTooltip(project)
-        continueButton.contentTintColor = project.activity.isAlert ? Theme.alert : nil
 
         if let git = project.git {
             cachedGit = git
@@ -493,7 +514,6 @@ final class ProjectCardItemView: ProjectClickableView {
 
     /// Card chrome for closed / historical workspaces (open on click).
     func applyHistorical(_ project: HistoricalProject) {
-        continueButton.isHidden = true
         scmSplit.isHidden = true
         gitBadge.isHidden = true
         cachedGit = nil
@@ -504,9 +524,7 @@ final class ProjectCardItemView: ProjectClickableView {
         glyph.stringValue = ProjectNameGlyph.abbreviation(project.label)
         nameLabel.stringValue = Preferences.projectDisplayTitle(label: project.label, projectId: project.id)
         nameLabel.textColor = Theme.secondaryText
-        statusLabel.stringValue = "已关闭"
-        statusLabel.textColor = Theme.secondaryText
-        metaLabel.stringValue = abbreviateHomePath(project.path)
+        metaLabel.stringValue = "已关闭 · \(abbreviateHomePath(project.path))"
         metaLabel.textColor = Theme.secondaryText
         metaLabel.isHidden = false
         if let metaRow = gitBadge.superview {

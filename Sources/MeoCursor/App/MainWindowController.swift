@@ -114,6 +114,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 }
             }
         }
+        root.projects.onHideHistoricalProject = { [weak self] project in
+            self?.viewModel.hideHistoricalProject(project)
+        }
         root.projects.onProjectNoteChanged = { [weak self] in
             guard let self else { return }
             self.bridgeAgent?.publishSnapshot(self.viewModel.snapshot)

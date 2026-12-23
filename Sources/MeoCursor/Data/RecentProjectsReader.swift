@@ -39,6 +39,8 @@ enum RecentProjectsReader {
             let label = URL(fileURLWithPath: standardized).lastPathComponent
             guard !label.isEmpty else { continue }
             if openLower.contains(label.lowercased()) { continue }
+            // User removed from MeoCursor list only — never deletes disk files.
+            if Preferences.isHistoricalHidden(standardized) { continue }
 
             result.append(HistoricalProject(label: label, path: standardized))
         }

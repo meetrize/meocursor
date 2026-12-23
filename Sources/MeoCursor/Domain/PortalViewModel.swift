@@ -159,6 +159,12 @@ final class PortalViewModel {
         }
     }
 
+    /// Hide a historical project from MeoCursor's list only (does not delete files).
+    func hideHistoricalProject(_ project: HistoricalProject) {
+        Preferences.hideHistoricalProject(project.path)
+        forceScan()
+    }
+
     /// Set prompt target for remote Bridge without toggling feed filter / focusing.
     func selectProjectForRemotePrompt(_ projectID: String) {
         let trimmed = projectID.trimmingCharacters(in: .whitespacesAndNewlines)

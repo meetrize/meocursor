@@ -5,14 +5,12 @@ enum ProjectWallLayout: String, CaseIterable {
     case list
     case cards
     case icons
-    case board
 
     var title: String {
         switch self {
         case .list: return "列表"
         case .cards: return "卡片"
         case .icons: return "图标"
-        case .board: return "看板"
         }
     }
 
@@ -22,7 +20,6 @@ enum ProjectWallLayout: String, CaseIterable {
         case .list: return "list.bullet"
         case .cards: return "rectangle.grid.2x2"
         case .icons: return "square.grid.3x3"
-        case .board: return "rectangle.split.3x1"
         }
     }
 }
@@ -88,11 +85,10 @@ enum Preferences {
 
     static var projectWallLayout: ProjectWallLayout {
         get {
-            if let raw = defaults.string(forKey: Keys.wallLayout),
-               let value = ProjectWallLayout(rawValue: raw) {
-                return value
-            }
-            return .list
+            guard let raw = defaults.string(forKey: Keys.wallLayout) else { return .list }
+            // Legacy「看板」removed — fall back to list.
+            if raw == "board" { return .list }
+            return ProjectWallLayout(rawValue: raw) ?? .list
         }
         set { defaults.set(newValue.rawValue, forKey: Keys.wallLayout) }
     }
@@ -293,6 +289,46 @@ enum Preferences {
         set { defaults.set(min(max(newValue, 16_384), 1_048_576), forKey: Keys.remoteFSMaxFileBytes) }
     }
 
+    /// Historical projects the user removed from MeoCursor's list (disk untouched).
+    static func isHistoricalHidden(_ path: String) -> Bool {
+        let key = standardizedHistoricalPath(path)
+        guard !key.isEmpty else { return false }
+        return hiddenHistoricalPathSet().contains(key)
+    }
+
+    static func hideHistoricalProject(_ path: String) {
+        let key = standardizedHistoricalPath(path)
+        guard !key.isEmpty else { return }
+        var set = hiddenHistoricalPathSet()
+        guard set.insert(key).inserted else { return }
+        defaults.set(Array(set).sorted(), forKey: Keys.hiddenHistoricalPaths)
+        NotificationCenter.default.post(name: .meoHiddenHistoricalChanged, object: key)
+    }
+
+    static func unhideHistoricalProject(_ path: String) {
+        let key = standardizedHistoricalPath(path)
+        guard !key.isEmpty else { return }
+        var set = hiddenHistoricalPathSet()
+        guard set.remove(key) != nil else { return }
+        if set.isEmpty {
+            defaults.removeObject(forKey: Keys.hiddenHistoricalPaths)
+        } else {
+            defaults.set(Array(set).sorted(), forKey: Keys.hiddenHistoricalPaths)
+        }
+        NotificationCenter.default.post(name: .meoHiddenHistoricalChanged, object: key)
+    }
+
+    private static func hiddenHistoricalPathSet() -> Set<String> {
+        let raw = defaults.stringArray(forKey: Keys.hiddenHistoricalPaths) ?? []
+        return Set(raw.map(standardizedHistoricalPath).filter { !$0.isEmpty })
+    }
+
+    private static func standardizedHistoricalPath(_ path: String) -> String {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        return (trimmed as NSString).standardizingPath
+    }
+
     /// Local project notes keyed by project id (open label or historical path).
     static func projectNote(for projectId: String) -> String? {
         let id = projectId.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -356,5 +392,6 @@ enum Preferences {
         static let remoteAllowGitCommit = "meocursor.remoteAllowGitCommit"
         static let remoteFSMaxFileBytes = "meocursor.remoteFSMaxFileBytes"
         static let projectNotes = "meocursor.projectNotes"
+        static let hiddenHistoricalPaths = "meocursor.hiddenHistoricalPaths"
     }
 }

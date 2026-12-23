@@ -1,6 +1,6 @@
 import AppKit
 
-/// Project wall with list / cards / icons / board layouts, plus a「历史项目」section.
+/// Project wall with list / cards / icons layouts, plus a「历史项目」section.
 /// Narrow widths: icon tabs → compact popups → content auto-switches to strip-friendly layout.
 final class ProjectWallView: NSView {
     var onSelectProject: ((String) -> Void)?
@@ -19,6 +19,8 @@ final class ProjectWallView: NSView {
     /// Force card status back to idle when scan detection is wrong / sticky.
     var onSetProjectNormal: ((String) -> Void)?
     var onOpenHistoricalProject: ((HistoricalProject) -> Void)?
+    /// Remove from MeoCursor historical list only (does not delete files).
+    var onHideHistoricalProject: ((HistoricalProject) -> Void)?
     /// Fired after a note is saved/cleared so Bridge can republish snapshot.
     var onProjectNoteChanged: (() -> Void)?
     /// Fired when the「自动继续」switch changes (Preferences already updated).
@@ -57,7 +59,6 @@ final class ProjectWallView: NSView {
     private var selectedID: String?
     private var itemViews: [String: NSView] = [:]
     private var historicalViews: [String: NSView] = [:]
-    private var headerLabels: [NSTextField] = []
     private var historySectionLabel: NSTextField?
     private var lastSignature: String = ""
     private var layoutMode: ProjectWallLayout = Preferences.projectWallLayout
@@ -318,9 +319,9 @@ final class ProjectWallView: NSView {
     /// Auto-tighten presentation when the column is a vertical strip (~100pt).
     private func effectiveLayoutMode(for width: CGFloat) -> ProjectWallLayout {
         if width < Self.popupChromeWidth {
-            // Cards/board need horizontal room; strip → icons (or keep icons/list).
+            // Cards need horizontal room; strip → icons (or keep icons/list).
             switch layoutMode {
-            case .cards, .board: return .icons
+            case .cards: return .icons
             case .list, .icons: return layoutMode
             }
         }
@@ -440,7 +441,6 @@ final class ProjectWallView: NSView {
         document.subviews.forEach { $0.removeFromSuperview() }
         itemViews.removeAll()
         historicalViews.removeAll()
-        headerLabels.removeAll()
         historySectionLabel = nil
     }
 
@@ -477,7 +477,7 @@ final class ProjectWallView: NSView {
                         self?.onOpenHistoricalProject?(captured)
                     }
                 }
-                view.menu = makeNoteMenu(projectId: project.id, label: project.label)
+                view.menu = makeHistoricalMenu(project: project)
                 applyHistoricalContent(view, project: project)
                 document.addSubview(view)
                 historicalViews[project.id] = view
@@ -496,7 +496,7 @@ final class ProjectWallView: NSView {
         for project in historicalRows {
             guard let view = historicalViews[project.id] else { continue }
             applyHistoricalContent(view, project: project)
-            view.menu = makeNoteMenu(projectId: project.id, label: project.label)
+            view.menu = makeHistoricalMenu(project: project)
         }
     }
 
@@ -504,7 +504,7 @@ final class ProjectWallView: NSView {
 
     private static func cellKind(for mode: ProjectWallLayout) -> CellKind {
         switch mode {
-        case .list, .board: return .list
+        case .list: return .list
         case .cards: return .card
         case .icons: return .icon
         }
@@ -593,6 +593,50 @@ final class ProjectWallView: NSView {
         }
         view.menu = makeNoteMenu(projectId: project.id, label: project.label)
         applyContent(view, project: project)
+    }
+
+    /// Context menu for closed / historical workspaces.
+    private func makeHistoricalMenu(project: HistoricalProject) -> NSMenu {
+        let menu = NSMenu(title: "历史项目")
+        let open = NSMenuItem(
+            title: "在 Cursor 中打开",
+            action: #selector(openHistoricalFromMenu(_:)),
+            keyEquivalent: ""
+        )
+        open.target = self
+        open.representedObject = project.path
+        menu.addItem(open)
+        menu.addItem(.separator())
+        let hasNote = Preferences.projectNote(for: project.id) != nil
+        let note = NSMenuItem(
+            title: hasNote ? "编辑备注…" : "添加备注…",
+            action: #selector(editNoteFromMenu(_:)),
+            keyEquivalent: ""
+        )
+        note.target = self
+        note.representedObject = ["id": project.id, "label": project.label]
+        menu.addItem(note)
+        if hasNote {
+            let clear = NSMenuItem(
+                title: "清除备注",
+                action: #selector(clearNoteFromMenu(_:)),
+                keyEquivalent: ""
+            )
+            clear.target = self
+            clear.representedObject = project.id
+            menu.addItem(clear)
+        }
+        menu.addItem(.separator())
+        let remove = NSMenuItem(
+            title: "从列表删除",
+            action: #selector(hideHistoricalFromMenu(_:)),
+            keyEquivalent: ""
+        )
+        remove.target = self
+        remove.representedObject = project.path
+        remove.toolTip = "仅从 MeoCursor 列表移除，不会删除磁盘上的文件"
+        menu.addItem(remove)
+        return menu
     }
 
     private func makeNoteMenu(projectId: String, label: String) -> NSMenu {
@@ -735,9 +779,31 @@ final class ProjectWallView: NSView {
             itemViews[project.id]?.menu = makeNoteMenu(projectId: project.id, label: project.label)
         }
         for project in historicalRows {
-            historicalViews[project.id]?.menu = makeNoteMenu(projectId: project.id, label: project.label)
+            historicalViews[project.id]?.menu = makeHistoricalMenu(project: project)
         }
         onProjectNoteChanged?()
+    }
+
+    @objc private func openHistoricalFromMenu(_ sender: NSMenuItem) {
+        guard let path = sender.representedObject as? String,
+              let project = historicalRows.first(where: { $0.path == path || $0.id == path })
+        else { return }
+        onOpenHistoricalProject?(project)
+    }
+
+    @objc private func hideHistoricalFromMenu(_ sender: NSMenuItem) {
+        guard let path = sender.representedObject as? String,
+              let project = historicalRows.first(where: { $0.path == path || $0.id == path })
+        else { return }
+        onHideHistoricalProject?(project)
+    }
+
+    private func refreshMenusAfterNoteChange(projectId: String, label: String) {
+        refreshItemContent()
+        itemViews[projectId]?.menu = makeNoteMenu(projectId: projectId, label: label)
+        if let hist = historicalRows.first(where: { $0.id == projectId }) {
+            historicalViews[projectId]?.menu = makeHistoricalMenu(project: hist)
+        }
     }
 
     private func presentNoteEditor(projectId: String, label: String) {
@@ -754,9 +820,7 @@ final class ProjectWallView: NSView {
             let code = alert.runModal()
             if code == .alertFirstButtonReturn {
                 Preferences.setProjectNote(field.stringValue, for: projectId)
-                refreshItemContent()
-                itemViews[projectId]?.menu = makeNoteMenu(projectId: projectId, label: label)
-                historicalViews[projectId]?.menu = makeNoteMenu(projectId: projectId, label: label)
+                refreshMenusAfterNoteChange(projectId: projectId, label: label)
                 onProjectNoteChanged?()
             }
             return
@@ -765,9 +829,7 @@ final class ProjectWallView: NSView {
             guard let self else { return }
             guard response == .alertFirstButtonReturn else { return }
             Preferences.setProjectNote(field.stringValue, for: projectId)
-            self.refreshItemContent()
-            self.itemViews[projectId]?.menu = self.makeNoteMenu(projectId: projectId, label: label)
-            self.historicalViews[projectId]?.menu = self.makeNoteMenu(projectId: projectId, label: label)
+            self.refreshMenusAfterNoteChange(projectId: projectId, label: label)
             self.onProjectNoteChanged?()
         }
         // Focus field after sheet presents
@@ -791,7 +853,7 @@ final class ProjectWallView: NSView {
         let effDensity = effectiveDensity(for: width)
         let strip = width < Self.popupChromeWidth
         if let list = view as? ProjectListItemView {
-            let compact = effDensity == .compact || effMode == .board || strip
+            let compact = effDensity == .compact || strip
             list.apply(project, selected: selected, compact: compact, strip: strip)
         } else if let card = view as? ProjectCardItemView {
             card.apply(project, selected: selected)
@@ -853,23 +915,6 @@ final class ProjectWallView: NSView {
                 edgeInset: insetOverride
             )
 
-            // Headers
-            while headerLabels.count < result.headers.count {
-                let label = NSTextField(labelWithString: "")
-                label.font = Theme.monoFont(size: 11)
-                label.textColor = Theme.secondaryText
-                document.addSubview(label)
-                headerLabels.append(label)
-            }
-            while headerLabels.count > result.headers.count {
-                headerLabels.removeLast().removeFromSuperview()
-            }
-            for (i, header) in result.headers.enumerated() {
-                let label = headerLabels[i]
-                label.stringValue = header.title
-                label.frame = header.frame
-            }
-
             for item in result.items {
                 guard let view = itemViews[item.projectID],
                       let project = rows.first(where: { $0.id == item.projectID })
@@ -886,11 +931,6 @@ final class ProjectWallView: NSView {
 
             openBottom = result.documentSize.height
         } else {
-            // No open projects — drop board/list headers if any linger after rebuild.
-            for label in headerLabels {
-                label.removeFromSuperview()
-            }
-            headerLabels.removeAll()
             for view in itemViews.values {
                 view.isHidden = true
             }
@@ -924,7 +964,7 @@ final class ProjectWallView: NSView {
                 switch effMode {
                 case .cards: return .cards
                 case .icons: return .icons
-                case .list, .board: return .list
+                case .list: return .list
                 }
             }()
             let histLayout = ProjectWallLayoutEngine.layoutHistorical(
