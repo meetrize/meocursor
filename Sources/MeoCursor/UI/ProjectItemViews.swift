@@ -54,6 +54,35 @@ class ProjectClickableView: NSView {
         onGenerateCommitPushAll?()
     }
 
+    /// Split control: 一键 | ▾ — primary runs pipeline; chevron opens 生成/提交/推送.
+    @objc func scmSplitClicked(_ sender: NSSegmentedControl) {
+        switch sender.selectedSegment {
+        case 0:
+            onGenerateCommitPushAll?()
+        case 1:
+            showSCMMoreMenu(from: sender)
+        default:
+            break
+        }
+    }
+
+    func showSCMMoreMenu(from control: NSView) {
+        let menu = NSMenu()
+        let items: [(String, Selector)] = [
+            ("生成", #selector(generateCommitTapped)),
+            ("提交", #selector(commitOnlyTapped)),
+            ("推送", #selector(commitPushTapped)),
+        ]
+        for (title, action) in items {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            menu.addItem(item)
+        }
+        // Anchor under the chevron (right edge).
+        let point = NSPoint(x: max(0, control.bounds.width - 8), y: 0)
+        menu.popUp(positioning: nil, at: point, in: control)
+    }
+
     static func makeSmallActionButton(title: String, tooltip: String) -> NSButton {
         let btn = NSButton(title: title, target: nil, action: nil)
         btn.bezelStyle = .rounded
@@ -63,6 +92,40 @@ class ProjectClickableView: NSView {
         btn.setContentHuggingPriority(.required, for: .horizontal)
         btn.setContentCompressionResistancePriority(.required, for: .horizontal)
         return btn
+    }
+
+    /// 「一键」+ 下拉三角：默认只露一键，▾ 展开生成/提交/推送。
+    static func makeSCMSplitControl() -> NSSegmentedControl {
+        let control = NSSegmentedControl(
+            labels: ["一键", ""],
+            trackingMode: .momentary,
+            target: nil,
+            action: nil
+        )
+        control.segmentStyle = .rounded
+        control.controlSize = .small
+        control.font = Theme.monoFont(size: 11)
+        control.setToolTip(
+            "串行：生成 → 等待填入 → 提交 → 推送（上一步完成才做下一步）",
+            forSegment: 0
+        )
+        control.setToolTip("更多：生成 / 提交 / 推送", forSegment: 1)
+        control.setWidth(40, forSegment: 0)
+        control.setWidth(20, forSegment: 1)
+        if #available(macOS 11.0, *) {
+            let base = NSImage(
+                systemSymbolName: "chevron.down",
+                accessibilityDescription: "更多"
+            )
+            let config = NSImage.SymbolConfiguration(pointSize: 8, weight: .bold)
+            control.setImage(base?.withSymbolConfiguration(config), forSegment: 1)
+            control.setLabel("", forSegment: 1)
+        } else {
+            control.setLabel("▾", forSegment: 1)
+        }
+        control.setContentHuggingPriority(.required, for: .horizontal)
+        control.setContentCompressionResistancePriority(.required, for: .horizontal)
+        return control
     }
 
     /// Compact「git」chip; click shows commit-history popover.
@@ -133,10 +196,7 @@ final class ProjectListItemView: ProjectClickableView {
     private let metaLabel = NSTextField(labelWithString: "")
     private let statusMark = BusyStatusView()
     private let continueButton: NSButton
-    private let generateButton: NSButton
-    private let commitButton: NSButton
-    private let pushButton: NSButton
-    private let allInOneButton: NSButton
+    private let scmSplit: NSSegmentedControl
     private let gitBadge: NSButton
     private let closeButton: NSButton
     private let stack = NSStackView()
@@ -148,22 +208,7 @@ final class ProjectListItemView: ProjectClickableView {
             title: "继续",
             tooltip: "向该项目的 Cursor 对话框发送「继续」"
         )
-        generateButton = ProjectClickableView.makeSmallActionButton(
-            title: "生成",
-            tooltip: "命令面板执行 Generate Commit Message"
-        )
-        commitButton = ProjectClickableView.makeSmallActionButton(
-            title: "提交",
-            tooltip: "命令面板执行 Git: Commit All（使用提交框中的消息）"
-        )
-        pushButton = ProjectClickableView.makeSmallActionButton(
-            title: "推送",
-            tooltip: "命令面板执行 Git: Push"
-        )
-        allInOneButton = ProjectClickableView.makeSmallActionButton(
-            title: "一键",
-            tooltip: "串行：生成 → 等待填入 → 提交 → 推送（上一步完成才做下一步）"
-        )
+        scmSplit = ProjectClickableView.makeSCMSplitControl()
         gitBadge = ProjectClickableView.makeGitBadgeButton()
         closeButton = ProjectClickableView.makeCloseIconButton()
         super.init(frame: frameRect)
@@ -183,14 +228,8 @@ final class ProjectListItemView: ProjectClickableView {
 
         continueButton.target = self
         continueButton.action = #selector(continueTapped)
-        generateButton.target = self
-        generateButton.action = #selector(generateCommitTapped)
-        commitButton.target = self
-        commitButton.action = #selector(commitOnlyTapped)
-        pushButton.target = self
-        pushButton.action = #selector(commitPushTapped)
-        allInOneButton.target = self
-        allInOneButton.action = #selector(generateCommitPushAllTapped)
+        scmSplit.target = self
+        scmSplit.action = #selector(scmSplitClicked(_:))
         gitBadge.target = self
         gitBadge.action = #selector(gitBadgeTapped)
 
@@ -198,13 +237,19 @@ final class ProjectListItemView: ProjectClickableView {
         closeButton.action = #selector(closeTapped)
 
         let top = NSStackView(views: [
-            nameLabel, gitBadge, NSView(), generateButton, commitButton, pushButton, allInOneButton, continueButton, statusMark, statusLabel, closeButton,
+            nameLabel, NSView(), scmSplit, continueButton, statusMark, statusLabel, closeButton,
         ])
         top.orientation = .horizontal
         top.alignment = .centerY
         top.spacing = 6
 
-        stack.setViews([top, metaLabel], in: .leading)
+        let metaRow = NSStackView(views: [gitBadge, metaLabel])
+        metaRow.orientation = .horizontal
+        metaRow.alignment = .centerY
+        metaRow.spacing = 6
+        metaLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        stack.setViews([top, metaRow], in: .leading)
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 4
@@ -215,6 +260,7 @@ final class ProjectListItemView: ProjectClickableView {
             stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
             stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            metaRow.trailingAnchor.constraint(equalTo: stack.trailingAnchor),
             statusMark.widthAnchor.constraint(equalToConstant: 12),
             statusMark.heightAnchor.constraint(equalToConstant: 12),
             gitBadge.widthAnchor.constraint(greaterThanOrEqualToConstant: 28),
@@ -241,10 +287,7 @@ final class ProjectListItemView: ProjectClickableView {
         statusLabel.textColor = Theme.activityColor(project.activity)
         statusLabel.isHidden = strip
         continueButton.isHidden = strip
-        generateButton.isHidden = strip
-        commitButton.isHidden = strip || compact
-        pushButton.isHidden = strip || compact
-        allInOneButton.isHidden = strip || compact
+        scmSplit.isHidden = strip
         closeButton.isHidden = false
         if project.activity.isAlert {
             continueButton.contentTintColor = Theme.alert
@@ -263,6 +306,10 @@ final class ProjectListItemView: ProjectClickableView {
         } else {
             cachedGit = nil
             gitBadge.isHidden = true
+        }
+        // Second row: git badge (+ meta text when not compact).
+        if let metaRow = gitBadge.superview {
+            metaRow.isHidden = strip || (gitBadge.isHidden && metaLabel.isHidden)
         }
 
         statusMark.apply(activity: project.activity)
@@ -287,10 +334,7 @@ final class ProjectCardItemView: ProjectClickableView {
     private let metaLabel = NSTextField(labelWithString: "")
     private let statusMark = BusyStatusView()
     private let continueButton: NSButton
-    private let generateButton: NSButton
-    private let commitButton: NSButton
-    private let pushButton: NSButton
-    private let allInOneButton: NSButton
+    private let scmSplit: NSSegmentedControl
     private let gitBadge: NSButton
     private let closeButton: NSButton
     private let glyphBox = NSView()
@@ -302,22 +346,7 @@ final class ProjectCardItemView: ProjectClickableView {
             title: "继续",
             tooltip: "向该项目的 Cursor 对话框发送「继续」"
         )
-        generateButton = ProjectClickableView.makeSmallActionButton(
-            title: "生成",
-            tooltip: "命令面板执行 Generate Commit Message"
-        )
-        commitButton = ProjectClickableView.makeSmallActionButton(
-            title: "提交",
-            tooltip: "命令面板执行 Git: Commit All（使用提交框中的消息）"
-        )
-        pushButton = ProjectClickableView.makeSmallActionButton(
-            title: "推送",
-            tooltip: "命令面板执行 Git: Push"
-        )
-        allInOneButton = ProjectClickableView.makeSmallActionButton(
-            title: "一键",
-            tooltip: "串行：生成 → 等待填入 → 提交 → 推送（上一步完成才做下一步）"
-        )
+        scmSplit = ProjectClickableView.makeSCMSplitControl()
         gitBadge = ProjectClickableView.makeGitBadgeButton()
         closeButton = ProjectClickableView.makeCloseIconButton()
         super.init(frame: frameRect)
@@ -353,37 +382,37 @@ final class ProjectCardItemView: ProjectClickableView {
 
         continueButton.target = self
         continueButton.action = #selector(continueTapped)
-        generateButton.target = self
-        generateButton.action = #selector(generateCommitTapped)
-        commitButton.target = self
-        commitButton.action = #selector(commitOnlyTapped)
-        pushButton.target = self
-        pushButton.action = #selector(commitPushTapped)
-        allInOneButton.target = self
-        allInOneButton.action = #selector(generateCommitPushAllTapped)
+        scmSplit.target = self
+        scmSplit.action = #selector(scmSplitClicked(_:))
         gitBadge.target = self
         gitBadge.action = #selector(gitBadgeTapped)
 
         closeButton.target = self
         closeButton.action = #selector(closeTapped)
 
-        // Title row: glyph + name + git badge + close
-        let titleRow = NSStackView(views: [glyphBox, nameLabel, gitBadge, closeButton])
+        // Title row: glyph + name + close
+        let titleRow = NSStackView(views: [glyphBox, nameLabel, closeButton])
         titleRow.orientation = .horizontal
         titleRow.alignment = .centerY
         titleRow.spacing = 8
 
-        // Action row: status + git actions + continue
+        // Meta row (second line): git badge + status text
+        let metaRow = NSStackView(views: [gitBadge, metaLabel])
+        metaRow.orientation = .horizontal
+        metaRow.alignment = .centerY
+        metaRow.spacing = 6
+
+        // Action row: status + scm split + continue
         let actionSpacer = NSView()
         actionSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         let actionRow = NSStackView(views: [
-            statusMark, statusLabel, actionSpacer, generateButton, commitButton, pushButton, allInOneButton, continueButton,
+            statusMark, statusLabel, actionSpacer, scmSplit, continueButton,
         ])
         actionRow.orientation = .horizontal
         actionRow.alignment = .centerY
         actionRow.spacing = 6
 
-        rootStack.setViews([titleRow, actionRow, metaLabel], in: .leading)
+        rootStack.setViews([titleRow, metaRow, actionRow], in: .leading)
         rootStack.orientation = .vertical
         rootStack.alignment = .leading
         rootStack.spacing = 6
@@ -398,8 +427,8 @@ final class ProjectCardItemView: ProjectClickableView {
             rootStack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
 
             titleRow.trailingAnchor.constraint(equalTo: rootStack.trailingAnchor),
+            metaRow.trailingAnchor.constraint(equalTo: rootStack.trailingAnchor),
             actionRow.trailingAnchor.constraint(equalTo: rootStack.trailingAnchor),
-            metaLabel.trailingAnchor.constraint(equalTo: rootStack.trailingAnchor),
 
             glyphBox.widthAnchor.constraint(equalToConstant: 32),
             glyphBox.heightAnchor.constraint(equalToConstant: 32),
@@ -415,10 +444,6 @@ final class ProjectCardItemView: ProjectClickableView {
             closeButton.widthAnchor.constraint(equalToConstant: 18),
             closeButton.heightAnchor.constraint(equalToConstant: 18),
             continueButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            generateButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 40),
-            commitButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 40),
-            pushButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 40),
-            allInOneButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 40),
         ])
     }
 
@@ -432,10 +457,7 @@ final class ProjectCardItemView: ProjectClickableView {
 
     func apply(_ project: CursorProject, selected: Bool) {
         continueButton.isHidden = false
-        generateButton.isHidden = false
-        commitButton.isHidden = false
-        pushButton.isHidden = false
-        allInOneButton.isHidden = false
+        scmSplit.isHidden = false
         closeButton.isHidden = false
         statusMark.isHidden = false
         layer?.opacity = 1
@@ -458,6 +480,9 @@ final class ProjectCardItemView: ProjectClickableView {
             cachedGit = nil
             gitBadge.isHidden = true
         }
+        if let metaRow = gitBadge.superview {
+            metaRow.isHidden = false
+        }
 
         let color = Theme.activityColor(project.activity)
         glyphBox.layer?.backgroundColor = color.withAlphaComponent(0.12).cgColor
@@ -469,10 +494,7 @@ final class ProjectCardItemView: ProjectClickableView {
     /// Card chrome for closed / historical workspaces (open on click).
     func applyHistorical(_ project: HistoricalProject) {
         continueButton.isHidden = true
-        generateButton.isHidden = true
-        commitButton.isHidden = true
-        pushButton.isHidden = true
-        allInOneButton.isHidden = true
+        scmSplit.isHidden = true
         gitBadge.isHidden = true
         cachedGit = nil
         closeButton.isHidden = true
@@ -486,6 +508,10 @@ final class ProjectCardItemView: ProjectClickableView {
         statusLabel.textColor = Theme.secondaryText
         metaLabel.stringValue = abbreviateHomePath(project.path)
         metaLabel.textColor = Theme.secondaryText
+        metaLabel.isHidden = false
+        if let metaRow = gitBadge.superview {
+            metaRow.isHidden = false
+        }
 
         glyphBox.layer?.backgroundColor = Theme.secondaryText.withAlphaComponent(0.10).cgColor
         glyph.textColor = Theme.secondaryText
@@ -1262,7 +1288,7 @@ private func metaLine(_ project: CursorProject) -> String {
         }
         return base
     }
-    let base = "会话 \(project.sessionCount)  ·  最近 \(last)"
+    let base = "最近 \(last)"
     if let git = project.git {
         return "\(base)  ·  \(git.cardFragment)"
     }
