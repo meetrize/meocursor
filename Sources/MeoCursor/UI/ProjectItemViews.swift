@@ -59,6 +59,30 @@ class ProjectClickableView: NSView {
         return btn
     }
 
+    /// Compact「git」chip; click shows commit-history popover.
+    static func makeGitBadgeButton() -> NSButton {
+        let btn = NSButton(title: "git", target: nil, action: nil)
+        btn.bezelStyle = .inline
+        btn.isBordered = false
+        btn.controlSize = .mini
+        btn.font = Theme.monoFont(size: 10)
+        btn.toolTip = "点击查看提交历史"
+        btn.focusRingType = .none
+        btn.setContentHuggingPriority(.required, for: .horizontal)
+        btn.setContentCompressionResistancePriority(.required, for: .horizontal)
+        if #available(macOS 11.0, *) {
+            let base = NSImage(
+                systemSymbolName: "arrow.triangle.branch",
+                accessibilityDescription: "Git"
+            )
+            let config = NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)
+            btn.image = base?.withSymbolConfiguration(config)
+            btn.imagePosition = .imageLeading
+            btn.title = "git"
+        }
+        return btn
+    }
+
     /// Icon-only close control shared by list / card / icon cells.
     static func makeCloseIconButton(pointSize: CGFloat = 14) -> NSButton {
         let btn = NSButton(frame: .zero)
@@ -106,9 +130,11 @@ final class ProjectListItemView: ProjectClickableView {
     private let generateButton: NSButton
     private let commitButton: NSButton
     private let pushButton: NSButton
+    private let gitBadge: NSButton
     private let closeButton: NSButton
     private let stack = NSStackView()
     private var compact = false
+    private var cachedGit: ProjectGitSummary?
 
     override init(frame frameRect: NSRect) {
         continueButton = ProjectClickableView.makeSmallActionButton(
@@ -127,6 +153,7 @@ final class ProjectListItemView: ProjectClickableView {
             title: "推送",
             tooltip: "命令面板执行 Git: Push"
         )
+        gitBadge = ProjectClickableView.makeGitBadgeButton()
         closeButton = ProjectClickableView.makeCloseIconButton()
         super.init(frame: frameRect)
         wantsLayer = true
@@ -151,12 +178,14 @@ final class ProjectListItemView: ProjectClickableView {
         commitButton.action = #selector(commitOnlyTapped)
         pushButton.target = self
         pushButton.action = #selector(commitPushTapped)
+        gitBadge.target = self
+        gitBadge.action = #selector(gitBadgeTapped)
 
         closeButton.target = self
         closeButton.action = #selector(closeTapped)
 
         let top = NSStackView(views: [
-            nameLabel, NSView(), generateButton, commitButton, pushButton, continueButton, statusMark, statusLabel, closeButton,
+            nameLabel, gitBadge, NSView(), generateButton, commitButton, pushButton, continueButton, statusMark, statusLabel, closeButton,
         ])
         top.orientation = .horizontal
         top.alignment = .centerY
@@ -175,6 +204,8 @@ final class ProjectListItemView: ProjectClickableView {
             stack.centerYAnchor.constraint(equalTo: centerYAnchor),
             statusMark.widthAnchor.constraint(equalToConstant: 12),
             statusMark.heightAnchor.constraint(equalToConstant: 12),
+            gitBadge.widthAnchor.constraint(greaterThanOrEqualToConstant: 28),
+            gitBadge.heightAnchor.constraint(equalToConstant: 18),
             closeButton.widthAnchor.constraint(equalToConstant: 18),
             closeButton.heightAnchor.constraint(equalToConstant: 18),
         ])
@@ -182,6 +213,11 @@ final class ProjectListItemView: ProjectClickableView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func gitBadgeTapped() {
+        guard let git = cachedGit else { return }
+        GitHistoryPopover.show(from: gitBadge, summary: git)
+    }
 
     func apply(_ project: CursorProject, selected: Bool, compact: Bool, strip: Bool = false) {
         self.compact = compact || strip
@@ -205,6 +241,15 @@ final class ProjectListItemView: ProjectClickableView {
         metaLabel.stringValue = metaLine(project)
         metaLabel.textColor = gitMetaColor(project.git)
         toolTip = projectTooltip(project)
+
+        if let git = project.git, !strip {
+            cachedGit = git
+            gitBadge.isHidden = false
+            gitBadge.contentTintColor = gitMetaColor(git)
+        } else {
+            cachedGit = nil
+            gitBadge.isHidden = true
+        }
 
         statusMark.apply(activity: project.activity)
         applyChrome(for: project.activity, selected: selected, corner: strip ? 4 : 6)
@@ -231,9 +276,11 @@ final class ProjectCardItemView: ProjectClickableView {
     private let generateButton: NSButton
     private let commitButton: NSButton
     private let pushButton: NSButton
+    private let gitBadge: NSButton
     private let closeButton: NSButton
     private let glyphBox = NSView()
     private let rootStack = NSStackView()
+    private var cachedGit: ProjectGitSummary?
 
     override init(frame frameRect: NSRect) {
         continueButton = ProjectClickableView.makeSmallActionButton(
@@ -252,6 +299,7 @@ final class ProjectCardItemView: ProjectClickableView {
             title: "推送",
             tooltip: "命令面板执行 Git: Push"
         )
+        gitBadge = ProjectClickableView.makeGitBadgeButton()
         closeButton = ProjectClickableView.makeCloseIconButton()
         super.init(frame: frameRect)
         wantsLayer = true
@@ -292,12 +340,14 @@ final class ProjectCardItemView: ProjectClickableView {
         commitButton.action = #selector(commitOnlyTapped)
         pushButton.target = self
         pushButton.action = #selector(commitPushTapped)
+        gitBadge.target = self
+        gitBadge.action = #selector(gitBadgeTapped)
 
         closeButton.target = self
         closeButton.action = #selector(closeTapped)
 
-        // Title row: glyph + name + close — leave room; actions live on the next row.
-        let titleRow = NSStackView(views: [glyphBox, nameLabel, closeButton])
+        // Title row: glyph + name + git badge + close
+        let titleRow = NSStackView(views: [glyphBox, nameLabel, gitBadge, closeButton])
         titleRow.orientation = .horizontal
         titleRow.alignment = .centerY
         titleRow.spacing = 8
@@ -339,6 +389,8 @@ final class ProjectCardItemView: ProjectClickableView {
 
             statusMark.widthAnchor.constraint(equalToConstant: 12),
             statusMark.heightAnchor.constraint(equalToConstant: 12),
+            gitBadge.widthAnchor.constraint(greaterThanOrEqualToConstant: 28),
+            gitBadge.heightAnchor.constraint(equalToConstant: 18),
             closeButton.widthAnchor.constraint(equalToConstant: 18),
             closeButton.heightAnchor.constraint(equalToConstant: 18),
             continueButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
@@ -350,6 +402,11 @@ final class ProjectCardItemView: ProjectClickableView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func gitBadgeTapped() {
+        guard let git = cachedGit else { return }
+        GitHistoryPopover.show(from: gitBadge, summary: git)
+    }
 
     func apply(_ project: CursorProject, selected: Bool) {
         continueButton.isHidden = false
@@ -370,6 +427,15 @@ final class ProjectCardItemView: ProjectClickableView {
         toolTip = projectTooltip(project)
         continueButton.contentTintColor = project.activity.isAlert ? Theme.alert : nil
 
+        if let git = project.git {
+            cachedGit = git
+            gitBadge.isHidden = false
+            gitBadge.contentTintColor = gitMetaColor(git)
+        } else {
+            cachedGit = nil
+            gitBadge.isHidden = true
+        }
+
         let color = Theme.activityColor(project.activity)
         glyphBox.layer?.backgroundColor = color.withAlphaComponent(0.12).cgColor
         glyph.textColor = color
@@ -383,6 +449,8 @@ final class ProjectCardItemView: ProjectClickableView {
         generateButton.isHidden = true
         commitButton.isHidden = true
         pushButton.isHidden = true
+        gitBadge.isHidden = true
+        cachedGit = nil
         closeButton.isHidden = true
         statusMark.isHidden = true
         layer?.opacity = 0.92
@@ -632,6 +700,304 @@ private func gitMetaColor(_ git: ProjectGitSummary?) -> NSColor {
     if git.hasConflict { return Theme.alert }
     if git.dirty { return Theme.stale }
     return Theme.secondaryText
+}
+
+/// Click-to-show git history (transient popover). Shared by list + card badges.
+private enum GitHistoryPopover {
+    private static var active: NSPopover?
+
+    static func show(from button: NSButton, summary: ProjectGitSummary) {
+        if let active, active.isShown {
+            active.performClose(nil)
+            self.active = nil
+            return
+        }
+
+        let width: CGFloat = 380
+        let height: CGFloat = 300
+        let host = GitHistoryPopoverController(summary: summary, width: width)
+        let pop = NSPopover()
+        pop.contentViewController = host
+        pop.contentSize = NSSize(width: width, height: height)
+        pop.behavior = .transient
+        pop.animates = true
+        active = pop
+        pop.show(relativeTo: button.bounds, of: button, preferredEdge: .maxY)
+    }
+}
+
+private final class GitHistoryPopoverController: NSViewController {
+    private let summary: ProjectGitSummary
+    private let panelWidth: CGFloat
+
+    init(summary: ProjectGitSummary, width: CGFloat) {
+        self.summary = summary
+        self.panelWidth = width
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func loadView() {
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: panelWidth, height: 300))
+        root.wantsLayer = true
+        root.layer?.backgroundColor = Theme.panel.cgColor
+
+        let header = makeHeader()
+        header.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(header)
+
+        let rule = NSView()
+        rule.wantsLayer = true
+        rule.layer?.backgroundColor = Theme.divider.cgColor
+        rule.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(rule)
+
+        let sectionLabel = NSTextField(labelWithString: "最近提交")
+        sectionLabel.font = Theme.titleFont(size: 11)
+        sectionLabel.textColor = Theme.secondaryText
+        sectionLabel.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(sectionLabel)
+
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = false
+        scroll.autohidesScrollers = true
+        scroll.borderType = .noBorder
+        scroll.drawsBackground = false
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+
+        let document = NSView()
+        document.translatesAutoresizingMaskIntoConstraints = false
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 0
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        document.addSubview(stack)
+        scroll.documentView = document
+
+        let rows: [NSView]
+        if summary.recentLogLines.isEmpty {
+            let empty = NSTextField(labelWithString: "暂无提交记录")
+            empty.font = Theme.bodyFont(size: 12)
+            empty.textColor = Theme.secondaryText
+            empty.translatesAutoresizingMaskIntoConstraints = false
+            rows = [empty]
+        } else {
+            rows = summary.recentLogLines.enumerated().map { index, line in
+                makeCommitRow(line: line, showDivider: index < summary.recentLogLines.count - 1)
+            }
+        }
+        stack.setViews(rows, in: .leading)
+        for row in rows {
+            row.translatesAutoresizingMaskIntoConstraints = false
+            row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        }
+
+        root.addSubview(scroll)
+        view = root
+
+        NSLayoutConstraint.activate([
+            header.topAnchor.constraint(equalTo: root.topAnchor, constant: 14),
+            header.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 14),
+            header.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -14),
+
+            rule.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 12),
+            rule.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 14),
+            rule.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -14),
+            rule.heightAnchor.constraint(equalToConstant: 1),
+
+            sectionLabel.topAnchor.constraint(equalTo: rule.bottomAnchor, constant: 10),
+            sectionLabel.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 14),
+            sectionLabel.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -14),
+
+            scroll.topAnchor.constraint(equalTo: sectionLabel.bottomAnchor, constant: 6),
+            scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -8),
+
+            document.widthAnchor.constraint(equalTo: scroll.widthAnchor),
+            stack.topAnchor.constraint(equalTo: document.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: 10),
+            stack.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -10),
+            stack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -8),
+            stack.widthAnchor.constraint(equalTo: document.widthAnchor, constant: -20),
+        ])
+    }
+
+    private func makeHeader() -> NSView {
+        let box = NSView()
+        let branchName = summary.branch.isEmpty ? "HEAD" : summary.branch
+
+        let title = NSTextField(labelWithString: branchName)
+        title.font = Theme.titleFont(size: 14)
+        title.textColor = Theme.primaryText
+        title.lineBreakMode = .byTruncatingTail
+        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        title.translatesAutoresizingMaskIntoConstraints = false
+
+        let statusChip = makeStatusChip()
+        statusChip.translatesAutoresizingMaskIntoConstraints = false
+
+        let sync = syncLabelText()
+        let syncLabel = NSTextField(labelWithString: sync)
+        syncLabel.font = Theme.monoFont(size: 11)
+        syncLabel.textColor = Theme.secondaryText
+        syncLabel.isHidden = sync.isEmpty
+        syncLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let top = NSStackView(views: [title, statusChip])
+        top.orientation = .horizontal
+        top.alignment = .centerY
+        top.spacing = 8
+        top.translatesAutoresizingMaskIntoConstraints = false
+
+        let meta = NSTextField(labelWithString: headerMetaText())
+        meta.font = Theme.monoFont(size: 11)
+        meta.textColor = Theme.secondaryText
+        meta.lineBreakMode = .byTruncatingTail
+        meta.translatesAutoresizingMaskIntoConstraints = false
+
+        box.addSubview(top)
+        box.addSubview(meta)
+        if !sync.isEmpty {
+            box.addSubview(syncLabel)
+        }
+
+        var constraints: [NSLayoutConstraint] = [
+            top.topAnchor.constraint(equalTo: box.topAnchor),
+            top.leadingAnchor.constraint(equalTo: box.leadingAnchor),
+            top.trailingAnchor.constraint(lessThanOrEqualTo: box.trailingAnchor),
+
+            meta.topAnchor.constraint(equalTo: top.bottomAnchor, constant: 4),
+            meta.leadingAnchor.constraint(equalTo: box.leadingAnchor),
+            meta.trailingAnchor.constraint(equalTo: box.trailingAnchor),
+        ]
+        if !sync.isEmpty {
+            constraints.append(contentsOf: [
+                syncLabel.topAnchor.constraint(equalTo: meta.bottomAnchor, constant: 2),
+                syncLabel.leadingAnchor.constraint(equalTo: box.leadingAnchor),
+                syncLabel.bottomAnchor.constraint(equalTo: box.bottomAnchor),
+            ])
+        } else {
+            constraints.append(meta.bottomAnchor.constraint(equalTo: box.bottomAnchor))
+        }
+        NSLayoutConstraint.activate(constraints)
+        return box
+    }
+
+    private func makeStatusChip() -> NSView {
+        let (text, color): (String, NSColor) = {
+            if summary.hasConflict { return ("冲突", Theme.alert) }
+            if summary.dirty { return ("有变更", Theme.stale) }
+            return ("干净", Theme.idle)
+        }()
+
+        let wrap = NSView()
+        wrap.wantsLayer = true
+        wrap.layer?.cornerRadius = 4
+        wrap.layer?.backgroundColor = color.withAlphaComponent(0.14).cgColor
+
+        let label = NSTextField(labelWithString: text)
+        label.font = Theme.monoFont(size: 10)
+        label.textColor = color
+        label.translatesAutoresizingMaskIntoConstraints = false
+        wrap.addSubview(label)
+        wrap.translatesAutoresizingMaskIntoConstraints = false
+
+        NSLayoutConstraint.activate([
+            label.topAnchor.constraint(equalTo: wrap.topAnchor, constant: 2),
+            label.bottomAnchor.constraint(equalTo: wrap.bottomAnchor, constant: -2),
+            label.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: 6),
+            label.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -6),
+        ])
+        return wrap
+    }
+
+    private func headerMetaText() -> String {
+        if summary.hasConflict { return "工作区存在冲突" }
+        if summary.dirty {
+            var parts: [String] = []
+            if summary.changedFileCount > 0 {
+                parts.append("\(summary.changedFileCount) 个文件")
+            }
+            if summary.insertions > 0 || summary.deletions > 0 {
+                parts.append("+\(summary.insertions) −\(summary.deletions)")
+            }
+            return parts.isEmpty ? "工作区有未提交变更" : parts.joined(separator: " · ")
+        }
+        return "工作区干净"
+    }
+
+    private func syncLabelText() -> String {
+        var parts: [String] = []
+        if let ahead = summary.ahead, ahead > 0 { parts.append("领先 \(ahead)") }
+        if let behind = summary.behind, behind > 0 { parts.append("落后 \(behind)") }
+        return parts.joined(separator: " · ")
+    }
+
+    private func makeCommitRow(line: String, showDivider: Bool) -> NSView {
+        let (hash, message) = splitCommitLine(line)
+        let row = NSView()
+        row.translatesAutoresizingMaskIntoConstraints = false
+
+        let hashLabel = NSTextField(labelWithString: hash)
+        hashLabel.font = Theme.monoFont(size: 11)
+        hashLabel.textColor = Theme.idle
+        hashLabel.setContentHuggingPriority(.required, for: .horizontal)
+        hashLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        hashLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let msgLabel = NSTextField(labelWithString: message.isEmpty ? line : message)
+        msgLabel.font = Theme.bodyFont(size: 12)
+        msgLabel.textColor = Theme.primaryText
+        msgLabel.lineBreakMode = .byTruncatingTail
+        msgLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        msgLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        row.addSubview(hashLabel)
+        row.addSubview(msgLabel)
+
+        var constraints: [NSLayoutConstraint] = [
+            hashLabel.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 4),
+            hashLabel.topAnchor.constraint(equalTo: row.topAnchor, constant: 8),
+            hashLabel.bottomAnchor.constraint(equalTo: row.bottomAnchor, constant: showDivider ? -9 : -8),
+
+            msgLabel.leadingAnchor.constraint(equalTo: hashLabel.trailingAnchor, constant: 8),
+            msgLabel.centerYAnchor.constraint(equalTo: hashLabel.centerYAnchor),
+            msgLabel.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -4),
+            row.heightAnchor.constraint(greaterThanOrEqualToConstant: showDivider ? 34 : 32),
+        ]
+
+        if showDivider {
+            let lineView = NSView()
+            lineView.wantsLayer = true
+            lineView.layer?.backgroundColor = Theme.divider.withAlphaComponent(0.7).cgColor
+            lineView.translatesAutoresizingMaskIntoConstraints = false
+            row.addSubview(lineView)
+            constraints.append(contentsOf: [
+                lineView.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 4),
+                lineView.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -4),
+                lineView.bottomAnchor.constraint(equalTo: row.bottomAnchor),
+                lineView.heightAnchor.constraint(equalToConstant: 1),
+            ])
+        }
+        NSLayoutConstraint.activate(constraints)
+        return row
+    }
+
+    private func splitCommitLine(_ line: String) -> (String, String) {
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let space = trimmed.firstIndex(of: " ") else {
+            return (trimmed, "")
+        }
+        let hash = String(trimmed[..<space])
+        let message = String(trimmed[trimmed.index(after: space)...])
+            .trimmingCharacters(in: .whitespaces)
+        return (hash, message)
+    }
 }
 
 private func metaLine(_ project: CursorProject) -> String {

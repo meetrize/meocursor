@@ -89,8 +89,22 @@ final class ProjectGitSummaryReader {
             deletions: deletions,
             ahead: ahead,
             behind: behind,
-            hasConflict: hasConflict
+            hasConflict: hasConflict,
+            recentLogLines: recentLog(root: root, limit: 12)
         )
+    }
+
+    private func recentLog(root: URL, limit: Int) -> [String] {
+        guard let text = BridgeGitService.runGit(
+            root: root,
+            args: ["log", "-n", "\(limit)", "--pretty=format:%h %s"]
+        ) else {
+            return []
+        }
+        return text
+            .split(separator: "\n", omittingEmptySubsequences: true)
+            .map { String($0).trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
     }
 
     private func numstatTotals(root: URL) -> (Int, Int) {

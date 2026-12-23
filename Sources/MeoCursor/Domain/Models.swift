@@ -51,6 +51,8 @@ struct ProjectGitSummary: Equatable {
     var ahead: Int?
     var behind: Int?
     var hasConflict: Bool
+    /// Recent `git log --oneline` lines for card hover tip (newest first).
+    var recentLogLines: [String] = []
 
     /// Compact fragment for card / list meta, e.g. `main · 3 文件 · +12 −4 · ↑1`.
     var cardFragment: String {
@@ -83,6 +85,21 @@ struct ProjectGitSummary: Equatable {
             parts.append("↓\(behind)")
         }
         return parts.joined(separator: " · ")
+    }
+
+    /// Multi-line tooltip for the card「git」badge (branch + recent history).
+    var historyTooltip: String {
+        var lines: [String] = [
+            "分支 \(branch.isEmpty ? "HEAD" : branch)",
+            cardFragment,
+        ]
+        if recentLogLines.isEmpty {
+            lines.append("最近提交：（暂无）")
+        } else {
+            lines.append("最近提交：")
+            lines.append(contentsOf: recentLogLines)
+        }
+        return lines.joined(separator: "\n")
     }
 }
 
