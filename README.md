@@ -38,6 +38,8 @@ cd /Users/meetrice/Projects/meocursor
 INSTALL_DIR="$HOME/Applications" ./Scripts/install.sh
 ```
 
+安装脚本会用固定本地证书「MeoCursor Local」签名（首次自动创建），升级后一般不必重新勾选「设备与数据访问 / 辅助功能 / 屏幕录制」。从临时签名切换到固定签名后，**需要重新勾选一次**。
+
 仅编译（不安装）：
 
 ```bash

@@ -221,6 +221,65 @@ enum BridgeGitService {
         return !cached.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    /// Any working-tree change (staged / unstaged / untracked), ignoring .gitignore.
+    static func hasDirty(_ root: URL) -> Bool {
+        guard let porcelain = runGit(root: root, args: ["status", "--porcelain"]) else { return false }
+        return !porcelain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Stage all tracked + untracked changes (`git add -A`, still respects .gitignore).
+    /// Returns true when the index has something staged afterward.
+    @discardableResult
+    static func stageAllChanges(root: URL) -> Bool {
+        // `-A` = updates + removals + new files under the work tree.
+        _ = runGit(root: root, args: ["add", "-A"])
+        return hasStaged(root)
+    }
+
+    /// Ensure the index has staged changes for Cursor「生成提交消息」/ commit.
+    /// Auto-stages dirty files when nothing is staged yet.
+    /// - Returns: `nil` if staged OK; otherwise a short Chinese error for the UI.
+    static func ensureStaged(root: URL) -> String? {
+        if hasStaged(root) { return nil }
+        if !hasDirty(root) {
+            return "工作区没有可提交的修改"
+        }
+        NSLog("[MeoCursor] auto-staging dirty files in %@", root.path)
+        if stageAllChanges(root: root) { return nil }
+        return "自动暂存失败（请在 Cursor 中手动 Stage）"
+    }
+
+    /// Push current branch. Returns nil on success, or an error string.
+    static func pushLocal(root: URL) -> String? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        process.arguments = ["-C", root.path, "push", "-u", "origin", "HEAD"]
+        process.environment = [
+            "PATH": "/usr/bin:/bin:/usr/local/bin",
+            "GIT_TERMINAL_PROMPT": "0",
+            "GIT_OPTIONAL_LOCKS": "0",
+        ]
+        let stdout = Pipe()
+        let stderr = Pipe()
+        process.standardOutput = stdout
+        process.standardError = stderr
+        do {
+            try process.run()
+            process.waitUntilExit()
+        } catch {
+            return error.localizedDescription
+        }
+        if process.terminationStatus == 0 { return nil }
+        let errData = stderr.fileHandleForReading.readDataToEndOfFile()
+        let outData = stdout.fileHandleForReading.readDataToEndOfFile()
+        let errText = String(data: errData, encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let outText = String(data: outData, encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let detail = errText.isEmpty ? outText : errText
+        return detail.isEmpty ? "git push exited \(process.terminationStatus)" : detail
+    }
+
     @discardableResult
     static func runGit(root: URL, args: [String]) -> String? {
         // Hard deny dangerous patterns.

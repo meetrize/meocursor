@@ -36,6 +36,7 @@ if [[ ! -d "$ROOT/MeoCursor.xcodeproj" ]]; then
   "$ROOT/Scripts/generate.sh"
 fi
 
+# Build may use ad-hoc; Scripts/install.sh re-signs with the stable local identity.
 echo "[build] xcodebuild ($CONFIGURATION) ..."
 xcodebuild \
   -project MeoCursor.xcodeproj \

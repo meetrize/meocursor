@@ -352,11 +352,11 @@ extension ProjectWallDensity {
     }
 
     var cardHeight: CGFloat {
-        // Tighter height — content fills via equalSpacing inside the card.
+        // Room for status + 生成/推送/继续 action row.
         switch self {
-        case .comfortable: return 86
-        case .regular: return 76
-        case .compact: return 68
+        case .comfortable: return 92
+        case .regular: return 82
+        case .compact: return 72
         }
     }
 

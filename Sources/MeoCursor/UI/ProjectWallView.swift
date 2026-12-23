@@ -8,6 +8,12 @@ final class ProjectWallView: NSView {
     var onContinueProject: ((String) -> Void)?
     /// Close that project's Cursor IDE window.
     var onCloseProject: ((String) -> Void)?
+    /// Cursor SCM: AI generate commit message for staged changes.
+    var onGenerateCommitMessage: ((String) -> Void)?
+    /// Command Palette「Git: Commit All」only (uses message already in the SCM box).
+    var onCommitOnly: ((String) -> Void)?
+    /// Command Palette「Git: Push」.
+    var onCommitAndPush: ((String) -> Void)?
     /// Force card status back to idle when scan detection is wrong / sticky.
     var onSetProjectNormal: ((String) -> Void)?
     var onOpenHistoricalProject: ((HistoricalProject) -> Void)?
@@ -546,18 +552,36 @@ final class ProjectWallView: NSView {
         let close: () -> Void = { [weak self] in
             self?.onCloseProject?(id)
         }
+        let gen: () -> Void = { [weak self] in
+            self?.onGenerateCommitMessage?(id)
+        }
+        let commit: () -> Void = { [weak self] in
+            self?.onCommitOnly?(id)
+        }
+        let push: () -> Void = { [weak self] in
+            self?.onCommitAndPush?(id)
+        }
         if let list = view as? ProjectListItemView {
             list.onClick = click
             list.onContinue = cont
             list.onClose = close
+            list.onGenerateCommit = gen
+            list.onCommitOnly = commit
+            list.onCommitPush = push
         } else if let card = view as? ProjectCardItemView {
             card.onClick = click
             card.onContinue = cont
             card.onClose = close
+            card.onGenerateCommit = gen
+            card.onCommitOnly = commit
+            card.onCommitPush = push
         } else if let icon = view as? ProjectIconItemView {
             icon.onClick = click
             icon.onContinue = cont
             icon.onClose = close
+            icon.onGenerateCommit = gen
+            icon.onCommitOnly = commit
+            icon.onCommitPush = push
         }
         view.menu = makeNoteMenu(projectId: project.id, label: project.label)
         applyContent(view, project: project)
@@ -581,6 +605,34 @@ final class ProjectWallView: NSView {
         closeItem.target = self
         closeItem.representedObject = projectId
         menu.addItem(closeItem)
+        let genItem = NSMenuItem(
+            title: "生成提交消息",
+            action: #selector(generateCommitFromMenu(_:)),
+            keyEquivalent: ""
+        )
+        genItem.target = self
+        genItem.representedObject = projectId
+        let isOpen = rows.contains(where: { $0.id == projectId })
+        genItem.isEnabled = isOpen
+        menu.addItem(genItem)
+        let commitItem = NSMenuItem(
+            title: "提交（Git: Commit All）",
+            action: #selector(commitOnlyFromMenu(_:)),
+            keyEquivalent: ""
+        )
+        commitItem.target = self
+        commitItem.representedObject = projectId
+        commitItem.isEnabled = isOpen
+        menu.addItem(commitItem)
+        let pushItem = NSMenuItem(
+            title: "推送（Git: Push）",
+            action: #selector(commitPushFromMenu(_:)),
+            keyEquivalent: ""
+        )
+        pushItem.target = self
+        pushItem.representedObject = projectId
+        pushItem.isEnabled = isOpen
+        menu.addItem(pushItem)
         let normalItem = NSMenuItem(
             title: "置为正常",
             action: #selector(setNormalFromMenu(_:)),
@@ -628,6 +680,21 @@ final class ProjectWallView: NSView {
     @objc private func setNormalFromMenu(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String else { return }
         onSetProjectNormal?(id)
+    }
+
+    @objc private func generateCommitFromMenu(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        onGenerateCommitMessage?(id)
+    }
+
+    @objc private func commitOnlyFromMenu(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        onCommitOnly?(id)
+    }
+
+    @objc private func commitPushFromMenu(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        onCommitAndPush?(id)
     }
 
     @objc private func editNoteFromMenu(_ sender: NSMenuItem) {

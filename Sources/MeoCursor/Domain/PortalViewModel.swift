@@ -262,6 +262,123 @@ final class PortalViewModel {
     }
 
     private(set) var lastFocusError: String?
+    /// Guards overlapping SCM automations (generate / commit+push).
+    private var scmBusy = false
+
+    /// Command Palette「Generate Commit Message」(does not git-add).
+    func generateCommitMessage(for projectID: String) {
+        let target = projectID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty else { return }
+        guard !scmBusy else {
+            publishSCMStatus("SCM 操作进行中…")
+            return
+        }
+        guard case .success(let root) = ProjectPathResolver.resolveRoot(
+            projectId: target,
+            snapshot: snapshot
+        ) else {
+            publishSCMStatus("无法解析项目路径：\(target)")
+            return
+        }
+        scmBusy = true
+        publishSCMStatus("正在执行 Generate Commit Message…")
+        BridgeCursorSCMAutomator.generateCommitMessage(
+            projectLabel: target,
+            root: root
+        ) { [weak self] result in
+            guard let self else { return }
+            self.scmBusy = false
+            switch result {
+            case .success(let msg):
+                self.publishSCMStatus(msg)
+                self.forceScan()
+            case .failure(let err):
+                self.publishSCMStatus(err.errorDescription ?? "生成失败")
+            }
+        }
+    }
+
+    /// Focus Cursor and run Command Palette「Git: Commit All」(no generate, no push).
+    func commitOnly(for projectID: String) {
+        let target = projectID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty else { return }
+        guard !scmBusy else {
+            publishSCMStatus("SCM 操作进行中…")
+            return
+        }
+        guard case .success(let root) = ProjectPathResolver.resolveRoot(
+            projectId: target,
+            snapshot: snapshot
+        ) else {
+            publishSCMStatus("无法解析项目路径：\(target)")
+            return
+        }
+        scmBusy = true
+        publishSCMStatus("正在执行命令面板 Git: Commit All…")
+        BridgeCursorSCMAutomator.commitViaPalette(
+            projectLabel: target,
+            root: root
+        ) { [weak self] result in
+            guard let self else { return }
+            self.scmBusy = false
+            switch result {
+            case .success(let data):
+                let hash = data["commitHash"] as? String ?? ""
+                let branch = data["branch"] as? String ?? ""
+                let msg = TranscriptPreviewReader.abbreviate(
+                    (data["message"] as? String) ?? "",
+                    limit: 48
+                )
+                self.publishSCMStatus("已提交 \(branch) \(hash)：\(msg)")
+                self.forceScan()
+            case .failure(let err):
+                self.publishSCMStatus(err.errorDescription ?? "提交失败")
+            }
+        }
+    }
+
+    /// Command Palette「Git: Push」only (no generate / commit).
+    func pushOnly(for projectID: String) {
+        let target = projectID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty else { return }
+        guard !scmBusy else {
+            publishSCMStatus("SCM 操作进行中…")
+            return
+        }
+        guard case .success(let root) = ProjectPathResolver.resolveRoot(
+            projectId: target,
+            snapshot: snapshot
+        ) else {
+            publishSCMStatus("无法解析项目路径：\(target)")
+            return
+        }
+        scmBusy = true
+        publishSCMStatus("正在执行命令面板 Git: Push…")
+        BridgeCursorSCMAutomator.pushViaPalette(
+            projectLabel: target,
+            root: root
+        ) { [weak self] result in
+            guard let self else { return }
+            self.scmBusy = false
+            switch result {
+            case .success(let data):
+                let branch = data["branch"] as? String ?? ""
+                let hash = data["commitHash"] as? String ?? ""
+                self.publishSCMStatus("已执行 Git: Push \(branch) \(hash)".trimmingCharacters(in: .whitespaces))
+                self.forceScan()
+            case .failure(let err):
+                self.publishSCMStatus(err.errorDescription ?? "推送失败")
+            }
+        }
+    }
+
+    private func publishSCMStatus(_ text: String) {
+        var snap = snapshot
+        snap.errorMessage = text
+        snapshot = snap
+        onChange?(snap)
+        NSLog("[MeoCursor] SCM: %@", text)
+    }
 
     private func applyFocusResult(_ result: CursorWindowFocuser.FocusResult, projectID: String) {
         switch result {

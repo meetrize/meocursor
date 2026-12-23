@@ -91,6 +91,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         root.projects.onSetProjectNormal = { [weak self] id in
             self?.viewModel.setProjectNormal(id)
         }
+        root.projects.onGenerateCommitMessage = { [weak self] id in
+            self?.viewModel.generateCommitMessage(for: id)
+        }
+        root.projects.onCommitOnly = { [weak self] id in
+            self?.viewModel.commitOnly(for: id)
+        }
+        root.projects.onCommitAndPush = { [weak self] id in
+            self?.viewModel.pushOnly(for: id)
+        }
         root.projects.onOpenHistoricalProject = { [weak self] project in
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }

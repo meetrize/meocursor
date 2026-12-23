@@ -8,6 +8,9 @@ class ProjectClickableView: NSView {
     var onClick: (() -> Void)?
     var onContinue: (() -> Void)?
     var onClose: (() -> Void)?
+    var onGenerateCommit: (() -> Void)?
+    var onCommitOnly: (() -> Void)?
+    var onCommitPush: (() -> Void)?
 
     override var mouseDownCanMoveWindow: Bool { false }
 
@@ -31,6 +34,29 @@ class ProjectClickableView: NSView {
 
     @objc func closeTapped() {
         onClose?()
+    }
+
+    @objc func generateCommitTapped() {
+        onGenerateCommit?()
+    }
+
+    @objc func commitOnlyTapped() {
+        onCommitOnly?()
+    }
+
+    @objc func commitPushTapped() {
+        onCommitPush?()
+    }
+
+    static func makeSmallActionButton(title: String, tooltip: String) -> NSButton {
+        let btn = NSButton(title: title, target: nil, action: nil)
+        btn.bezelStyle = .rounded
+        btn.controlSize = .small
+        btn.font = Theme.monoFont(size: 11)
+        btn.toolTip = tooltip
+        btn.setContentHuggingPriority(.required, for: .horizontal)
+        btn.setContentCompressionResistancePriority(.required, for: .horizontal)
+        return btn
     }
 
     /// Icon-only close control shared by list / card / icon cells.
@@ -77,12 +103,30 @@ final class ProjectListItemView: ProjectClickableView {
     private let metaLabel = NSTextField(labelWithString: "")
     private let statusMark = BusyStatusView()
     private let continueButton: NSButton
+    private let generateButton: NSButton
+    private let commitButton: NSButton
+    private let pushButton: NSButton
     private let closeButton: NSButton
     private let stack = NSStackView()
     private var compact = false
 
     override init(frame frameRect: NSRect) {
-        continueButton = NSButton(title: "继续", target: nil, action: nil)
+        continueButton = ProjectClickableView.makeSmallActionButton(
+            title: "继续",
+            tooltip: "向该项目的 Cursor 对话框发送「继续」"
+        )
+        generateButton = ProjectClickableView.makeSmallActionButton(
+            title: "生成",
+            tooltip: "命令面板执行 Generate Commit Message"
+        )
+        commitButton = ProjectClickableView.makeSmallActionButton(
+            title: "提交",
+            tooltip: "命令面板执行 Git: Commit All（使用提交框中的消息）"
+        )
+        pushButton = ProjectClickableView.makeSmallActionButton(
+            title: "推送",
+            tooltip: "命令面板执行 Git: Push"
+        )
         closeButton = ProjectClickableView.makeCloseIconButton()
         super.init(frame: frameRect)
         wantsLayer = true
@@ -99,21 +143,24 @@ final class ProjectListItemView: ProjectClickableView {
         metaLabel.textColor = Theme.secondaryText
         metaLabel.lineBreakMode = .byTruncatingTail
 
-        continueButton.bezelStyle = .rounded
-        continueButton.controlSize = .small
-        continueButton.font = Theme.monoFont(size: 11)
-        continueButton.toolTip = "向该项目的 Cursor 对话框发送「继续」"
         continueButton.target = self
         continueButton.action = #selector(continueTapped)
-        continueButton.setContentHuggingPriority(.required, for: .horizontal)
+        generateButton.target = self
+        generateButton.action = #selector(generateCommitTapped)
+        commitButton.target = self
+        commitButton.action = #selector(commitOnlyTapped)
+        pushButton.target = self
+        pushButton.action = #selector(commitPushTapped)
 
         closeButton.target = self
         closeButton.action = #selector(closeTapped)
 
-        let top = NSStackView(views: [nameLabel, NSView(), continueButton, statusMark, statusLabel, closeButton])
+        let top = NSStackView(views: [
+            nameLabel, NSView(), generateButton, commitButton, pushButton, continueButton, statusMark, statusLabel, closeButton,
+        ])
         top.orientation = .horizontal
         top.alignment = .centerY
-        top.spacing = 8
+        top.spacing = 6
 
         stack.setViews([top, metaLabel], in: .leading)
         stack.orientation = .vertical
@@ -145,6 +192,9 @@ final class ProjectListItemView: ProjectClickableView {
         statusLabel.textColor = Theme.activityColor(project.activity)
         statusLabel.isHidden = strip
         continueButton.isHidden = strip
+        generateButton.isHidden = strip
+        commitButton.isHidden = strip || compact
+        pushButton.isHidden = strip || compact
         closeButton.isHidden = false
         if project.activity.isAlert {
             continueButton.contentTintColor = Theme.alert
@@ -178,12 +228,30 @@ final class ProjectCardItemView: ProjectClickableView {
     private let metaLabel = NSTextField(labelWithString: "")
     private let statusMark = BusyStatusView()
     private let continueButton: NSButton
+    private let generateButton: NSButton
+    private let commitButton: NSButton
+    private let pushButton: NSButton
     private let closeButton: NSButton
     private let glyphBox = NSView()
     private let rootStack = NSStackView()
 
     override init(frame frameRect: NSRect) {
-        continueButton = NSButton(title: "继续", target: nil, action: nil)
+        continueButton = ProjectClickableView.makeSmallActionButton(
+            title: "继续",
+            tooltip: "向该项目的 Cursor 对话框发送「继续」"
+        )
+        generateButton = ProjectClickableView.makeSmallActionButton(
+            title: "生成",
+            tooltip: "命令面板执行 Generate Commit Message"
+        )
+        commitButton = ProjectClickableView.makeSmallActionButton(
+            title: "提交",
+            tooltip: "命令面板执行 Git: Commit All（使用提交框中的消息）"
+        )
+        pushButton = ProjectClickableView.makeSmallActionButton(
+            title: "推送",
+            tooltip: "命令面板执行 Git: Push"
+        )
         closeButton = ProjectClickableView.makeCloseIconButton()
         super.init(frame: frameRect)
         wantsLayer = true
@@ -216,14 +284,14 @@ final class ProjectCardItemView: ProjectClickableView {
         metaLabel.lineBreakMode = .byTruncatingTail
         metaLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        continueButton.bezelStyle = .rounded
-        continueButton.controlSize = .small
-        continueButton.font = Theme.monoFont(size: 11)
-        continueButton.toolTip = "向该项目的 Cursor 对话框发送「继续」"
         continueButton.target = self
         continueButton.action = #selector(continueTapped)
-        continueButton.setContentHuggingPriority(.required, for: .horizontal)
-        continueButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        generateButton.target = self
+        generateButton.action = #selector(generateCommitTapped)
+        commitButton.target = self
+        commitButton.action = #selector(commitOnlyTapped)
+        pushButton.target = self
+        pushButton.action = #selector(commitPushTapped)
 
         closeButton.target = self
         closeButton.action = #selector(closeTapped)
@@ -234,10 +302,12 @@ final class ProjectCardItemView: ProjectClickableView {
         titleRow.alignment = .centerY
         titleRow.spacing = 8
 
-        // Action row: status + continue — continue never shares the title squeeze.
+        // Action row: status + git actions + continue
         let actionSpacer = NSView()
         actionSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let actionRow = NSStackView(views: [statusMark, statusLabel, actionSpacer, continueButton])
+        let actionRow = NSStackView(views: [
+            statusMark, statusLabel, actionSpacer, generateButton, commitButton, pushButton, continueButton,
+        ])
         actionRow.orientation = .horizontal
         actionRow.alignment = .centerY
         actionRow.spacing = 6
@@ -271,7 +341,10 @@ final class ProjectCardItemView: ProjectClickableView {
             statusMark.heightAnchor.constraint(equalToConstant: 12),
             closeButton.widthAnchor.constraint(equalToConstant: 18),
             closeButton.heightAnchor.constraint(equalToConstant: 18),
-            continueButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 52),
+            continueButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            generateButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 40),
+            commitButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 40),
+            pushButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 40),
         ])
     }
 
@@ -280,6 +353,9 @@ final class ProjectCardItemView: ProjectClickableView {
 
     func apply(_ project: CursorProject, selected: Bool) {
         continueButton.isHidden = false
+        generateButton.isHidden = false
+        commitButton.isHidden = false
+        pushButton.isHidden = false
         closeButton.isHidden = false
         statusMark.isHidden = false
         layer?.opacity = 1
@@ -304,6 +380,9 @@ final class ProjectCardItemView: ProjectClickableView {
     /// Card chrome for closed / historical workspaces (open on click).
     func applyHistorical(_ project: HistoricalProject) {
         continueButton.isHidden = true
+        generateButton.isHidden = true
+        commitButton.isHidden = true
+        pushButton.isHidden = true
         closeButton.isHidden = true
         statusMark.isHidden = true
         layer?.opacity = 0.92
