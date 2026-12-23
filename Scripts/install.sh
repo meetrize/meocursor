@@ -2,8 +2,8 @@
 # Build latest MeoCursor and install into the Applications folder.
 #
 # Signs with a stable local identity ("MeoCursor Local") so TCC permissions
-# (辅助功能 / 屏幕录制 / 设备与数据访问) survive rebuilds. Ad-hoc (`-`) is
-# only a last resort — it changes the CDHash every install and forces re-auth.
+# (辅助功能 / 设备与数据访问) survive rebuilds. Ad-hoc (`-`) is only a last
+# resort — it changes the CDHash every install and forces re-auth.
 #
 # Usage:
 #   ./Scripts/install.sh

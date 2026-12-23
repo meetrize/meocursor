@@ -28,8 +28,6 @@
 	<string>NSApplication</string>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>MeoCursor 需要辅助功能权限，才能把焦点切换到对应的 Cursor 项目窗口。</string>
-	<key>NSScreenCaptureUsageDescription</key>
-	<string>MeoCursor 需要屏幕录制权限，才能识别并点击 Cursor Git 面板的「生成提交消息」星标。</string>
 	<!-- MVP: allow cleartext HTTP/WS to self-hosted Relay.
 	     NOTE: Do NOT set NSAllowsLocalNetworking together with NSAllowsArbitraryLoads —
 	     on macOS 10.12+ that combination makes NSAllowsArbitraryLoads ignored. -->

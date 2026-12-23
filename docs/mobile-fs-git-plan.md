@@ -320,7 +320,7 @@ Sources/MeoCursor/Bridge/
   ProjectPathResolver.swift   // projectId → URL，jail
   BridgeFSService.swift       // list / read，黑名单，截断
   BridgeGitService.swift      // 白名单 git 子命令
-  BridgeCursorSCMAutomator.swift  // AX：SCM generate + commit
+  BridgeCursorSCMAutomator.swift  // Command Palette：generate / commit / push
   BridgeCommandHandler.swift  // 分发扩展
 ```
 
