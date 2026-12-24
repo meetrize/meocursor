@@ -103,6 +103,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         root.projects.onGenerateCommitPushAll = { [weak self] id in
             self?.viewModel.generateCommitAndPushAll(for: id)
         }
+        root.projects.onSendPromptToProject = { [weak self] id, text in
+            guard let self else { return }
+            if let err = self.viewModel.sendPrompt(text, to: id) {
+                var snap = self.viewModel.snapshot
+                snap.errorMessage = err
+                self.applySnapshot(snap)
+            }
+        }
         root.projects.onOpenHistoricalProject = { [weak self] project in
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }

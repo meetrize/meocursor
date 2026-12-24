@@ -13,6 +13,8 @@ class ProjectClickableView: NSView {
     var onCommitPush: (() -> Void)?
     /// Generate → commit → push (sequential).
     var onGenerateCommitPushAll: (() -> Void)?
+    /// Open quick prompt composer for this project (text → Cursor chat).
+    var onComposePrompt: (() -> Void)?
 
     override var mouseDownCanMoveWindow: Bool { false }
 
@@ -52,6 +54,10 @@ class ProjectClickableView: NSView {
 
     @objc func generateCommitPushAllTapped() {
         onGenerateCommitPushAll?()
+    }
+
+    @objc func composePromptTapped() {
+        onComposePrompt?()
     }
 
     /// Split control: 一键git | ▾ — primary runs pipeline; chevron opens 继续/生成/提交/推送.
@@ -200,6 +206,7 @@ final class ProjectListItemView: ProjectClickableView {
     private let nameLabel = NSTextField(labelWithString: "")
     private let metaLabel = NSTextField(labelWithString: "")
     private let statusMark = BusyStatusView()
+    private let composeButton: NSButton
     private let scmSplit: NSSegmentedControl
     private let gitBadge: NSButton
     private let closeButton: NSButton
@@ -207,14 +214,21 @@ final class ProjectListItemView: ProjectClickableView {
     private let metaRow = NSStackView()
     private let content = NSStackView()
     private let stack = NSStackView()
-    /// Pushes 一键git + close to the trailing edge (avoids NSStackView trailing-gravity quirks).
+    /// Pushes actions + close to the trailing edge (avoids NSStackView trailing-gravity quirks).
     private let flexSpacer = NSView()
     private var statusHeightConstraint: NSLayoutConstraint!
     private var closeHeightConstraint: NSLayoutConstraint!
     private var compact = false
     private var cachedGit: ProjectGitSummary?
 
+    /// Anchor for the quick-prompt popover.
+    var composeAnchor: NSView { composeButton }
+
     override init(frame frameRect: NSRect) {
+        composeButton = ProjectClickableView.makeSmallActionButton(
+            title: "对话",
+            tooltip: "向该项目发送提示词（回车或点发送）"
+        )
         scmSplit = ProjectClickableView.makeSCMSplitControl()
         gitBadge = ProjectClickableView.makeGitBadgeButton()
         closeButton = ProjectClickableView.makeCloseIconButton(pointSize: 18)
@@ -234,6 +248,8 @@ final class ProjectListItemView: ProjectClickableView {
         metaLabel.lineBreakMode = .byTruncatingTail
         metaLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
+        composeButton.target = self
+        composeButton.action = #selector(composePromptTapped)
         scmSplit.target = self
         scmSplit.action = #selector(scmSplitClicked(_:))
         gitBadge.target = self
@@ -263,14 +279,15 @@ final class ProjectListItemView: ProjectClickableView {
         flexSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         flexSpacer.setContentCompressionResistancePriority(.fittingSizeCompression, for: .horizontal)
 
+        composeButton.setContentHuggingPriority(.required, for: .horizontal)
         scmSplit.setContentHuggingPriority(.required, for: .horizontal)
         closeButton.setContentHuggingPriority(.required, for: .horizontal)
 
-        // Single leading gravity + flex spacer: status | content | flex | 一键git | close
+        // status | content | flex | 对话 | 一键git | close
         stack.orientation = .horizontal
         stack.alignment = .centerY
         stack.spacing = 8
-        stack.setViews([statusMark, content, flexSpacer, scmSplit, closeButton], in: .leading)
+        stack.setViews([statusMark, content, flexSpacer, composeButton, scmSplit, closeButton], in: .leading)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
 
@@ -331,6 +348,7 @@ final class ProjectListItemView: ProjectClickableView {
         nameLabel.stringValue = title
         nameLabel.font = Theme.titleFont(size: strip ? 11 : (compact ? 13 : 15))
         statusMark.isHidden = strip
+        composeButton.isHidden = strip
         scmSplit.isHidden = strip
         closeButton.isHidden = false
         metaLabel.stringValue = metaLine(project)
@@ -369,6 +387,7 @@ final class ProjectCardItemView: ProjectClickableView {
     private let nameLabel = NSTextField(labelWithString: "")
     private let metaLabel = NSTextField(labelWithString: "")
     private let statusMark = BusyStatusView()
+    private let composeButton: NSButton
     private let scmSplit: NSSegmentedControl
     private let gitBadge: NSButton
     private let closeButton: NSButton
@@ -376,7 +395,14 @@ final class ProjectCardItemView: ProjectClickableView {
     private let rootStack = NSStackView()
     private var cachedGit: ProjectGitSummary?
 
+    /// Anchor for the quick-prompt popover.
+    var composeAnchor: NSView { composeButton }
+
     override init(frame frameRect: NSRect) {
+        composeButton = ProjectClickableView.makeSmallActionButton(
+            title: "对话",
+            tooltip: "向该项目发送提示词（回车或点发送）"
+        )
         scmSplit = ProjectClickableView.makeSCMSplitControl()
         gitBadge = ProjectClickableView.makeGitBadgeButton()
         closeButton = ProjectClickableView.makeCloseIconButton(pointSize: 18)
@@ -408,6 +434,8 @@ final class ProjectCardItemView: ProjectClickableView {
         metaLabel.lineBreakMode = .byTruncatingTail
         metaLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
+        composeButton.target = self
+        composeButton.action = #selector(composePromptTapped)
         scmSplit.target = self
         scmSplit.action = #selector(scmSplitClicked(_:))
         gitBadge.target = self
@@ -439,14 +467,15 @@ final class ProjectCardItemView: ProjectClickableView {
         let flexSpacer = NSView()
         flexSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         flexSpacer.setContentCompressionResistancePriority(.fittingSizeCompression, for: .horizontal)
+        composeButton.setContentHuggingPriority(.required, for: .horizontal)
         scmSplit.setContentHuggingPriority(.required, for: .horizontal)
         closeButton.setContentHuggingPriority(.required, for: .horizontal)
 
-        // status | body | flex | 一键git | close
+        // status | body | flex | 对话 | 一键git | close
         rootStack.orientation = .horizontal
         rootStack.alignment = .centerY
         rootStack.spacing = 8
-        rootStack.setViews([statusMark, body, flexSpacer, scmSplit, closeButton], in: .leading)
+        rootStack.setViews([statusMark, body, flexSpacer, composeButton, scmSplit, closeButton], in: .leading)
         rootStack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(rootStack)
 
@@ -481,6 +510,7 @@ final class ProjectCardItemView: ProjectClickableView {
     }
 
     func apply(_ project: CursorProject, selected: Bool) {
+        composeButton.isHidden = false
         scmSplit.isHidden = false
         closeButton.isHidden = false
         statusMark.isHidden = false
@@ -514,6 +544,7 @@ final class ProjectCardItemView: ProjectClickableView {
 
     /// Card chrome for closed / historical workspaces (open on click).
     func applyHistorical(_ project: HistoricalProject) {
+        composeButton.isHidden = true
         scmSplit.isHidden = true
         gitBadge.isHidden = true
         cachedGit = nil
@@ -1350,5 +1381,168 @@ private extension ProjectClickableView {
                 : Theme.divider.cgColor
             layer?.borderWidth = selected ? 1.5 : 1
         }
+    }
+}
+
+// MARK: - Quick prompt composer (per-project)
+
+/// Popover: type a prompt → Return / 「发送」 → Cursor chat for that project.
+enum ProjectPromptComposerPopover {
+    private static var active: NSPopover?
+
+    static func show(
+        from anchor: NSView,
+        projectLabel: String,
+        onSend: @escaping (String) -> Void
+    ) {
+        if let pop = active, pop.isShown {
+            pop.performClose(nil)
+            active = nil
+            return
+        }
+
+        let vc = ProjectPromptComposerViewController(
+            projectLabel: projectLabel,
+            onSend: { text in
+                onSend(text)
+                active?.performClose(nil)
+                active = nil
+            }
+        )
+        let pop = NSPopover()
+        pop.contentSize = NSSize(width: 340, height: 148)
+        pop.behavior = .transient
+        pop.animates = true
+        pop.contentViewController = vc
+        pop.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+        active = pop
+        DispatchQueue.main.async {
+            vc.focusEditor()
+        }
+    }
+}
+
+private final class ProjectPromptComposerViewController: NSViewController, NSTextViewDelegate {
+    private let projectLabel: String
+    private let onSend: (String) -> Void
+    private let titleLabel = NSTextField(labelWithString: "")
+    private let hintLabel = NSTextField(labelWithString: "Return 发送 · Shift+Return 换行")
+    private let sendButton = NSButton(title: "发送", target: nil, action: nil)
+    private let scroll = NSScrollView()
+    private let textView = NSTextView()
+
+    init(projectLabel: String, onSend: @escaping (String) -> Void) {
+        self.projectLabel = projectLabel
+        self.onSend = onSend
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func loadView() {
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 340, height: 148))
+        root.wantsLayer = true
+        view = root
+
+        titleLabel.stringValue = "发送到：\(projectLabel)"
+        titleLabel.font = Theme.monoFont(size: 11)
+        titleLabel.textColor = Theme.primaryText
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(titleLabel)
+
+        hintLabel.font = Theme.monoFont(size: 10)
+        hintLabel.textColor = Theme.secondaryText
+        hintLabel.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(hintLabel)
+
+        textView.delegate = self
+        textView.font = Theme.bodyFont(size: 13)
+        textView.textColor = Theme.primaryText
+        textView.backgroundColor = Theme.background
+        textView.insertionPointColor = Theme.primaryText
+        textView.isRichText = false
+        textView.importsGraphics = false
+        textView.allowsUndo = true
+        textView.isAutomaticQuoteSubstitutionEnabled = false
+        textView.isAutomaticDashSubstitutionEnabled = false
+        textView.isAutomaticTextReplacementEnabled = false
+        textView.textContainerInset = NSSize(width: 6, height: 6)
+        textView.isHorizontallyResizable = false
+        textView.isVerticallyResizable = true
+        textView.autoresizingMask = [.width]
+        textView.textContainer?.widthTracksTextView = true
+        textView.textContainer?.containerSize = NSSize(
+            width: 0,
+            height: CGFloat.greatestFiniteMagnitude
+        )
+
+        scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = false
+        scroll.autohidesScrollers = true
+        scroll.borderType = .noBorder
+        scroll.drawsBackground = true
+        scroll.backgroundColor = Theme.background
+        scroll.documentView = textView
+        scroll.wantsLayer = true
+        scroll.layer?.cornerRadius = 6
+        scroll.layer?.borderWidth = 1
+        scroll.layer?.borderColor = Theme.divider.cgColor
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(scroll)
+
+        sendButton.bezelStyle = .rounded
+        sendButton.controlSize = .small
+        sendButton.font = Theme.monoFont(size: 11)
+        sendButton.target = self
+        sendButton.action = #selector(sendTapped)
+        sendButton.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(sendButton)
+
+        NSLayoutConstraint.activate([
+            titleLabel.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
+            titleLabel.topAnchor.constraint(equalTo: root.topAnchor, constant: 10),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: hintLabel.leadingAnchor, constant: -8),
+
+            hintLabel.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
+            hintLabel.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+
+            scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
+            scroll.trailingAnchor.constraint(equalTo: sendButton.leadingAnchor, constant: -8),
+            scroll.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 8),
+            scroll.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -12),
+
+            sendButton.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
+            sendButton.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -12),
+            sendButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 56),
+        ])
+    }
+
+    func focusEditor() {
+        view.window?.makeFirstResponder(textView)
+    }
+
+    @objc private func sendTapped() {
+        submit()
+    }
+
+    private func submit() {
+        let text = textView.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        onSend(text)
+    }
+
+    func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+            let flags = NSApp.currentEvent?.modifierFlags ?? []
+            if flags.contains(.shift) {
+                textView.insertNewlineIgnoringFieldEditor(nil)
+                return true
+            }
+            submit()
+            return true
+        }
+        return false
     }
 }

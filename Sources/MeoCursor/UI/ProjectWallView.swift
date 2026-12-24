@@ -16,6 +16,8 @@ final class ProjectWallView: NSView {
     var onCommitAndPush: ((String) -> Void)?
     /// Sequential generate → commit → push.
     var onGenerateCommitPushAll: ((String) -> Void)?
+    /// Quick prompt composer → send text into that project's Cursor chat.
+    var onSendPromptToProject: ((String, String) -> Void)?
     /// Force card status back to idle when scan detection is wrong / sticky.
     var onSetProjectNormal: ((String) -> Void)?
     var onOpenHistoricalProject: ((HistoricalProject) -> Void)?
@@ -566,6 +568,21 @@ final class ProjectWallView: NSView {
         let allInOne: () -> Void = { [weak self] in
             self?.onGenerateCommitPushAll?(id)
         }
+        let compose: () -> Void = { [weak self, weak view] in
+            guard let self, let view else { return }
+            let anchor: NSView = {
+                if let list = view as? ProjectListItemView { return list.composeAnchor }
+                if let card = view as? ProjectCardItemView { return card.composeAnchor }
+                return view
+            }()
+            let project = self.rows.first(where: { $0.id == id })
+            let label = project.map {
+                Preferences.projectDisplayTitle(label: $0.label, projectId: $0.id)
+            } ?? id
+            ProjectPromptComposerPopover.show(from: anchor, projectLabel: label) { [weak self] text in
+                self?.onSendPromptToProject?(id, text)
+            }
+        }
         if let list = view as? ProjectListItemView {
             list.onClick = click
             list.onContinue = cont
@@ -574,6 +591,7 @@ final class ProjectWallView: NSView {
             list.onCommitOnly = commit
             list.onCommitPush = push
             list.onGenerateCommitPushAll = allInOne
+            list.onComposePrompt = compose
         } else if let card = view as? ProjectCardItemView {
             card.onClick = click
             card.onContinue = cont
@@ -582,6 +600,7 @@ final class ProjectWallView: NSView {
             card.onCommitOnly = commit
             card.onCommitPush = push
             card.onGenerateCommitPushAll = allInOne
+            card.onComposePrompt = compose
         } else if let icon = view as? ProjectIconItemView {
             icon.onClick = click
             icon.onContinue = cont
