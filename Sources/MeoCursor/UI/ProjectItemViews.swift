@@ -138,15 +138,18 @@ class ProjectClickableView: NSView {
         return control
     }
 
-    /// Compact「git」chip; click shows commit-history popover.
+    /// Compact icon-only git tag; background color encodes clean / dirty / conflict.
     static func makeGitBadgeButton() -> NSButton {
-        let btn = NSButton(title: "git", target: nil, action: nil)
+        let btn = NSButton(title: "", target: nil, action: nil)
         btn.bezelStyle = .inline
         btn.isBordered = false
         btn.controlSize = .mini
-        btn.font = Theme.monoFont(size: 10)
+        btn.imagePosition = .imageOnly
         btn.toolTip = "点击查看提交历史"
         btn.focusRingType = .none
+        btn.wantsLayer = true
+        btn.layer?.cornerRadius = 5
+        btn.layer?.masksToBounds = true
         btn.setContentHuggingPriority(.required, for: .horizontal)
         btn.setContentCompressionResistancePriority(.required, for: .horizontal)
         if #available(macOS 11.0, *) {
@@ -154,12 +157,39 @@ class ProjectClickableView: NSView {
                 systemSymbolName: "arrow.triangle.branch",
                 accessibilityDescription: "Git"
             )
-            let config = NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)
+            let config = NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
             btn.image = base?.withSymbolConfiguration(config)
-            btn.imagePosition = .imageLeading
-            btn.title = "git"
         }
         return btn
+    }
+
+    /// Tint git tag background + icon from status (clean / dirty / conflict).
+    static func applyGitBadgeAppearance(_ button: NSButton, git: ProjectGitSummary) {
+        let color = gitBadgeStatusColor(git)
+        button.wantsLayer = true
+        button.layer?.backgroundColor = color.withAlphaComponent(0.22).cgColor
+        button.layer?.cornerRadius = 5
+        if #available(macOS 11.0, *) {
+            let base = NSImage(
+                systemSymbolName: "arrow.triangle.branch",
+                accessibilityDescription: "Git"
+            )
+            let config = NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
+                .applying(NSImage.SymbolConfiguration(paletteColors: [color]))
+            button.image = base?.withSymbolConfiguration(config)
+        } else {
+            button.contentTintColor = color
+        }
+        let status: String
+        if git.hasConflict {
+            status = "冲突"
+        } else if git.dirty {
+            status = "有变更"
+        } else {
+            status = "干净"
+        }
+        let branch = git.branch.isEmpty ? "HEAD" : git.branch
+        button.toolTip = "\(branch) · \(status)\n点击查看提交历史"
     }
 
     /// Icon-only close control shared by list / card / icon cells.
@@ -300,7 +330,7 @@ final class ProjectListItemView: ProjectClickableView {
             stack.centerYAnchor.constraint(equalTo: centerYAnchor),
             statusMark.widthAnchor.constraint(equalToConstant: 18),
             statusHeightConstraint,
-            gitBadge.widthAnchor.constraint(greaterThanOrEqualToConstant: 28),
+            gitBadge.widthAnchor.constraint(equalToConstant: 20),
             gitBadge.heightAnchor.constraint(equalToConstant: 18),
             closeButton.widthAnchor.constraint(equalToConstant: 28),
             closeHeightConstraint,
@@ -315,7 +345,7 @@ final class ProjectListItemView: ProjectClickableView {
         GitHistoryPopover.show(from: gitBadge, summary: git)
     }
 
-    /// Compact / strip = single row (git sits beside the title). Comfortable / regular = two rows.
+    /// Compact / strip = single row (git + age beside title). Comfortable / regular = two rows.
     private func applyRowMode(compact: Bool, strip: Bool) {
         let single = compact || strip
         if single {
@@ -323,8 +353,12 @@ final class ProjectListItemView: ProjectClickableView {
                 gitBadge.removeFromSuperview()
                 top.addArrangedSubview(gitBadge)
             }
+            if metaLabel.superview !== top {
+                metaLabel.removeFromSuperview()
+                top.addArrangedSubview(metaLabel)
+            }
             metaRow.isHidden = true
-            metaLabel.isHidden = true
+            metaLabel.isHidden = strip
             content.spacing = 0
             statusHeightConstraint.constant = strip ? 20 : 28
             closeHeightConstraint.constant = strip ? 20 : 28
@@ -332,6 +366,10 @@ final class ProjectListItemView: ProjectClickableView {
             if gitBadge.superview !== metaRow {
                 gitBadge.removeFromSuperview()
                 metaRow.insertArrangedSubview(gitBadge, at: 0)
+            }
+            if metaLabel.superview !== metaRow {
+                metaLabel.removeFromSuperview()
+                metaRow.addArrangedSubview(metaLabel)
             }
             metaLabel.isHidden = false
             content.spacing = 4
@@ -352,13 +390,13 @@ final class ProjectListItemView: ProjectClickableView {
         scmSplit.isHidden = strip
         closeButton.isHidden = false
         metaLabel.stringValue = metaLine(project)
-        metaLabel.textColor = gitMetaColor(project.git)
+        metaLabel.textColor = Theme.secondaryText
         toolTip = projectTooltip(project)
 
         if let git = project.git, !strip {
             cachedGit = git
             gitBadge.isHidden = false
-            gitBadge.contentTintColor = gitMetaColor(git)
+            ProjectClickableView.applyGitBadgeAppearance(gitBadge, git: git)
         } else {
             cachedGit = nil
             gitBadge.isHidden = true
@@ -494,7 +532,7 @@ final class ProjectCardItemView: ProjectClickableView {
 
             statusMark.widthAnchor.constraint(equalToConstant: 18),
             statusMark.heightAnchor.constraint(equalToConstant: 44),
-            gitBadge.widthAnchor.constraint(greaterThanOrEqualToConstant: 28),
+            gitBadge.widthAnchor.constraint(equalToConstant: 20),
             gitBadge.heightAnchor.constraint(equalToConstant: 18),
             closeButton.widthAnchor.constraint(equalToConstant: 28),
             closeButton.heightAnchor.constraint(equalToConstant: 44),
@@ -520,13 +558,13 @@ final class ProjectCardItemView: ProjectClickableView {
         nameLabel.stringValue = Preferences.projectDisplayTitle(label: project.label, projectId: project.id)
         nameLabel.textColor = Theme.primaryText
         metaLabel.stringValue = metaLine(project)
-        metaLabel.textColor = gitMetaColor(project.git)
+        metaLabel.textColor = Theme.secondaryText
         toolTip = projectTooltip(project)
 
         if let git = project.git {
             cachedGit = git
             gitBadge.isHidden = false
-            gitBadge.contentTintColor = gitMetaColor(git)
+            ProjectClickableView.applyGitBadgeAppearance(gitBadge, git: git)
         } else {
             cachedGit = nil
             gitBadge.isHidden = true
@@ -794,11 +832,10 @@ private func abbreviateHomePath(_ path: String) -> String {
     return path
 }
 
-private func gitMetaColor(_ git: ProjectGitSummary?) -> NSColor {
-    guard let git else { return Theme.secondaryText }
+private func gitBadgeStatusColor(_ git: ProjectGitSummary) -> NSColor {
     if git.hasConflict { return Theme.alert }
     if git.dirty { return Theme.stale }
-    return Theme.secondaryText
+    return Theme.idle
 }
 
 /// Click-to-show git history. Shared by list + card badges.
@@ -1317,31 +1354,19 @@ private enum GitCommitQuickTip {
     }
 }
 
+/// Second-line / compact age only — branch & dirty status live on the git tag color.
 private func metaLine(_ project: CursorProject) -> String {
-    let last: String
-    if let at = project.lastActivityAt {
-        last = RelativeTime.format(at)
-    } else {
-        last = "无"
-    }
     if let msg = project.activity.alertMessage, !msg.isEmpty {
         let short = TranscriptPreviewReader.abbreviate(msg, limit: 36)
-        let base: String
         if Preferences.autoContinueOnError {
-            base = "异常 · \(Int(MCConfig.autoContinueOnErrorDelay))s 后「\(MCConfig.autoContinuePrompt)」 · \(short)"
-        } else {
-            base = "异常 · \(short)"
+            return "异常 · \(Int(MCConfig.autoContinueOnErrorDelay))s 后「\(MCConfig.autoContinuePrompt)」 · \(short)"
         }
-        if let git = project.git {
-            return "\(base)  ·  \(git.cardFragment)"
-        }
-        return base
+        return "异常 · \(short)"
     }
-    let base = "最近 \(last)"
-    if let git = project.git {
-        return "\(base)  ·  \(git.cardFragment)"
+    if let at = project.lastActivityAt {
+        return RelativeTime.compactAge(at)
     }
-    return base
+    return "—"
 }
 
 private func projectTooltip(_ project: CursorProject, compact: Bool = false) -> String {
