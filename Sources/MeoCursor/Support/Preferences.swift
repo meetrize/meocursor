@@ -289,6 +289,12 @@ enum Preferences {
         set { defaults.set(min(max(newValue, 16_384), 1_048_576), forKey: Keys.remoteFSMaxFileBytes) }
     }
 
+    /// Collapse the「历史项目」section on the project wall (header stays; list hidden).
+    static var historicalProjectsCollapsed: Bool {
+        get { defaults.bool(forKey: Keys.historicalProjectsCollapsed) }
+        set { defaults.set(newValue, forKey: Keys.historicalProjectsCollapsed) }
+    }
+
     /// Historical projects the user removed from MeoCursor's list (disk untouched).
     static func isHistoricalHidden(_ path: String) -> Bool {
         let key = standardizedHistoricalPath(path)
@@ -393,5 +399,6 @@ enum Preferences {
         static let remoteFSMaxFileBytes = "meocursor.remoteFSMaxFileBytes"
         static let projectNotes = "meocursor.projectNotes"
         static let hiddenHistoricalPaths = "meocursor.hiddenHistoricalPaths"
+        static let historicalProjectsCollapsed = "meocursor.historicalProjectsCollapsed"
     }
 }

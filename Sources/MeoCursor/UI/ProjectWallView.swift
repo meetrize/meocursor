@@ -61,7 +61,8 @@ final class ProjectWallView: NSView {
     private var selectedID: String?
     private var itemViews: [String: NSView] = [:]
     private var historicalViews: [String: NSView] = [:]
-    private var historySectionLabel: NSTextField?
+    private var historySectionHeader: HistorySectionHeaderView?
+    private var historyCollapsed: Bool = Preferences.historicalProjectsCollapsed
     private var lastSignature: String = ""
     private var layoutMode: ProjectWallLayout = Preferences.projectWallLayout
     private var density: ProjectWallDensity = Preferences.projectWallDensity
@@ -339,6 +340,7 @@ final class ProjectWallView: NSView {
         historicalRows = snapshot.historicalProjects
         selectedID = snapshot.filteredProjectID
         presence = snapshot.presence
+        historyCollapsed = Preferences.historicalProjectsCollapsed
         let wantOn: NSControl.StateValue = Preferences.autoContinueOnError ? .on : .off
         if autoContinueSwitch.state != wantOn {
             autoContinueSwitch.state = wantOn
@@ -443,11 +445,12 @@ final class ProjectWallView: NSView {
         document.subviews.forEach { $0.removeFromSuperview() }
         itemViews.removeAll()
         historicalViews.removeAll()
-        historySectionLabel = nil
+        historySectionHeader = nil
     }
 
     private func rebuildItems() {
         clearItems()
+        historyCollapsed = Preferences.historicalProjectsCollapsed
 
         let width = max(bounds.width, 1)
         let cellKind = Self.cellKind(for: effectiveLayoutMode(for: width))
@@ -459,17 +462,13 @@ final class ProjectWallView: NSView {
         }
 
         if !historicalRows.isEmpty {
-            let title: String
-            if case .notRunning = presence {
-                title = "历史项目 · 点击用 Cursor 打开"
-            } else {
-                title = "历史项目"
+            let header = HistorySectionHeaderView(frame: .zero)
+            header.onToggle = { [weak self] in
+                self?.toggleHistoryCollapsed()
             }
-            let label = NSTextField(labelWithString: title)
-            label.font = Theme.monoFont(size: 11)
-            label.textColor = Theme.secondaryText
-            document.addSubview(label)
-            historySectionLabel = label
+            document.addSubview(header)
+            historySectionHeader = header
+            refreshHistoryHeader()
 
             for project in historicalRows {
                 let view = makeHistoricalItemView(kind: cellKind)
@@ -481,6 +480,7 @@ final class ProjectWallView: NSView {
                 }
                 view.menu = makeHistoricalMenu(project: project)
                 applyHistoricalContent(view, project: project)
+                view.isHidden = historyCollapsed
                 document.addSubview(view)
                 historicalViews[project.id] = view
             }
@@ -489,16 +489,43 @@ final class ProjectWallView: NSView {
         relayoutItems()
     }
 
+    private func toggleHistoryCollapsed() {
+        historyCollapsed.toggle()
+        Preferences.historicalProjectsCollapsed = historyCollapsed
+        refreshHistoryHeader()
+        for view in historicalViews.values {
+            view.isHidden = historyCollapsed
+        }
+        relayoutItems()
+        needsLayout = true
+    }
+
+    private func refreshHistoryHeader() {
+        guard let header = historySectionHeader, !historicalRows.isEmpty else { return }
+        let strip = max(bounds.width, 1) < Self.popupChromeWidth
+        let base: String
+        if case .notRunning = presence {
+            base = "历史项目 · 点击用 Cursor 打开"
+        } else {
+            base = "历史项目"
+        }
+        let count = historicalRows.count
+        let title = historyCollapsed ? "\(base) · \(count)" : base
+        header.apply(title: title, collapsed: historyCollapsed, strip: strip)
+    }
+
     private func refreshItemContent() {
         for project in rows {
             guard let view = itemViews[project.id] else { continue }
             applyContent(view, project: project)
             view.menu = makeNoteMenu(projectId: project.id, label: project.label)
         }
+        refreshHistoryHeader()
         for project in historicalRows {
             guard let view = historicalViews[project.id] else { continue }
             applyHistoricalContent(view, project: project)
             view.menu = makeHistoricalMenu(project: project)
+            view.isHidden = historyCollapsed
         }
     }
 
@@ -968,43 +995,51 @@ final class ProjectWallView: NSView {
                 y += strip ? 4 : 10
             }
             let sectionInset = insetOverride ?? (strip ? 2 : 12)
-            if let section = historySectionLabel {
-                section.font = Theme.monoFont(size: strip ? 9 : 11)
+            if let section = historySectionHeader {
+                refreshHistoryHeader()
                 section.frame = NSRect(
                     x: sectionInset,
                     y: y,
                     width: max(0, width - sectionInset * 2),
-                    height: strip ? 14 : 18
+                    height: strip ? 16 : 20
                 )
-                y += strip ? 16 : 22
+                y += strip ? 18 : 24
             }
 
-            let histMode: ProjectWallLayout = {
-                switch effMode {
-                case .cards: return .cards
-                case .icons: return .icons
-                case .list: return .list
+            if historyCollapsed {
+                for view in historicalViews.values {
+                    view.isHidden = true
                 }
-            }()
-            let histLayout = ProjectWallLayoutEngine.layoutHistorical(
-                ids: historicalRows.map(\.id),
-                width: width,
-                mode: histMode,
-                density: effDensity,
-                edgeInset: insetOverride
-            )
-            for item in histLayout.items {
-                guard let view = historicalViews[item.projectID],
-                      let project = historicalRows.first(where: { $0.id == item.projectID })
-                else { continue }
-                var frame = item.frame
-                frame.origin.y += y
-                view.frame = frame
-                view.layoutSubtreeIfNeeded()
-                applyHistoricalContent(view, project: project)
+                y += strip ? 2 : 4
+            } else {
+                let histMode: ProjectWallLayout = {
+                    switch effMode {
+                    case .cards: return .cards
+                    case .icons: return .icons
+                    case .list: return .list
+                    }
+                }()
+                let histLayout = ProjectWallLayoutEngine.layoutHistorical(
+                    ids: historicalRows.map(\.id),
+                    width: width,
+                    mode: histMode,
+                    density: effDensity,
+                    edgeInset: insetOverride
+                )
+                for item in histLayout.items {
+                    guard let view = historicalViews[item.projectID],
+                          let project = historicalRows.first(where: { $0.id == item.projectID })
+                    else { continue }
+                    var frame = item.frame
+                    frame.origin.y += y
+                    view.frame = frame
+                    view.isHidden = false
+                    view.layoutSubtreeIfNeeded()
+                    applyHistoricalContent(view, project: project)
+                }
+                // layoutHistorical document height includes its own top/bottom pad (~8).
+                y += max(histLayout.documentSize.height - 8, 0) + (strip ? 4 : 8)
             }
-            // layoutHistorical document height includes its own top/bottom pad (~8).
-            y += max(histLayout.documentSize.height - 8, 0) + (strip ? 4 : 8)
         }
 
         // Content overflows → bump *both* side insets equally so overlay scroller
@@ -1023,6 +1058,83 @@ final class ProjectWallView: NSView {
             y: 0,
             width: width,
             height: max(y, viewH)
+        )
+    }
+}
+
+/// Clickable「历史项目」section header with disclosure chevron.
+private final class HistorySectionHeaderView: NSView {
+    var onToggle: (() -> Void)?
+
+    private let chevron = NSImageView()
+    private let titleLabel = NSTextField(labelWithString: "")
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+
+        chevron.imageScaling = .scaleProportionallyDown
+        chevron.contentTintColor = Theme.secondaryText
+        addSubview(chevron)
+
+        titleLabel.font = Theme.monoFont(size: 11)
+        titleLabel.textColor = Theme.secondaryText
+        titleLabel.lineBreakMode = .byTruncatingTail
+        addSubview(titleLabel)
+
+        toolTip = "点击折叠 / 展开历史项目"
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func mouseDown(with event: NSEvent) {
+        onToggle?()
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .pointingHand)
+    }
+
+    func apply(title: String, collapsed: Bool, strip: Bool) {
+        titleLabel.stringValue = title
+        titleLabel.font = Theme.monoFont(size: strip ? 9 : 11)
+        let symbol = collapsed ? "chevron.right" : "chevron.down"
+        if #available(macOS 11.0, *) {
+            let config = NSImage.SymbolConfiguration(pointSize: strip ? 8 : 9, weight: .semibold)
+            chevron.image = NSImage(systemSymbolName: symbol, accessibilityDescription: collapsed ? "展开" : "折叠")?
+                .withSymbolConfiguration(config)
+        } else {
+            chevron.image = nil
+        }
+        chevron.contentTintColor = Theme.secondaryText
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        let h = bounds.height
+        let chevronSize: CGFloat = 10
+        let hasChevron = chevron.image != nil
+        let chevronW: CGFloat = hasChevron ? chevronSize : 0
+        if hasChevron {
+            chevron.frame = NSRect(
+                x: 0,
+                y: (h - chevronSize) / 2,
+                width: chevronSize,
+                height: chevronSize
+            )
+        } else {
+            chevron.frame = .zero
+        }
+        let labelX = hasChevron ? chevronW + 4 : 0
+        titleLabel.frame = NSRect(
+            x: labelX,
+            y: 0,
+            width: max(0, bounds.width - labelX),
+            height: h
         )
     }
 }
