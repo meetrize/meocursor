@@ -18,6 +18,8 @@ final class ProjectWallView: NSView {
     var onGenerateCommitPushAll: ((String) -> Void)?
     /// Quick prompt composer → send text into that project's Cursor chat.
     var onSendPromptToProject: ((String, String) -> Void)?
+    /// Reveal a transcript session in Finder (from project chat-history panel).
+    var onRevealSession: ((TranscriptSession) -> Void)?
     /// Force card status back to idle when scan detection is wrong / sticky.
     var onSetProjectNormal: ((String) -> Void)?
     var onOpenHistoricalProject: ((HistoricalProject) -> Void)?
@@ -58,6 +60,7 @@ final class ProjectWallView: NSView {
 
     private var rows: [CursorProject] = []
     private var historicalRows: [HistoricalProject] = []
+    private var feedRows: [TranscriptSession] = []
     private var selectedID: String?
     private var itemViews: [String: NSView] = [:]
     private var historicalViews: [String: NSView] = [:]
@@ -338,6 +341,7 @@ final class ProjectWallView: NSView {
     func apply(_ snapshot: PortalSnapshot) {
         rows = snapshot.projects
         historicalRows = snapshot.historicalProjects
+        feedRows = snapshot.feed
         selectedID = snapshot.filteredProjectID
         presence = snapshot.presence
         historyCollapsed = Preferences.historicalProjectsCollapsed
@@ -610,6 +614,27 @@ final class ProjectWallView: NSView {
                 self?.onSendPromptToProject?(id, text)
             }
         }
+        let chatHistory: () -> Void = { [weak self, weak view] in
+            guard let self, let view else { return }
+            let anchor: NSView = {
+                if let list = view as? ProjectListItemView { return list.chatHistoryAnchor }
+                if let card = view as? ProjectCardItemView { return card.chatHistoryAnchor }
+                return view
+            }()
+            let project = self.rows.first(where: { $0.id == id })
+            let label = project?.label ?? id
+            let display = project.map {
+                Preferences.projectDisplayTitle(label: $0.label, projectId: $0.id)
+            } ?? id
+            let sessions = self.sessions(forLabel: label)
+            ProjectChatHistoryPopover.show(
+                from: anchor,
+                sessions: sessions,
+                projectLabel: display
+            ) { [weak self] session in
+                self?.onRevealSession?(session)
+            }
+        }
         if let list = view as? ProjectListItemView {
             list.onClick = click
             list.onContinue = cont
@@ -619,6 +644,7 @@ final class ProjectWallView: NSView {
             list.onCommitPush = push
             list.onGenerateCommitPushAll = allInOne
             list.onComposePrompt = compose
+            list.onShowChatHistory = chatHistory
         } else if let card = view as? ProjectCardItemView {
             card.onClick = click
             card.onContinue = cont
@@ -628,6 +654,7 @@ final class ProjectWallView: NSView {
             card.onCommitPush = push
             card.onGenerateCommitPushAll = allInOne
             card.onComposePrompt = compose
+            card.onShowChatHistory = chatHistory
         } else if let icon = view as? ProjectIconItemView {
             icon.onClick = click
             icon.onContinue = cont
@@ -908,6 +935,13 @@ final class ProjectWallView: NSView {
                 ? min(effDensity.iconTileSize, max(40, width - 8))
                 : effDensity.iconTileSize
             icon.apply(project, selected: selected, tileSize: tile, hideName: strip)
+        }
+    }
+
+    private func sessions(forLabel label: String) -> [TranscriptSession] {
+        let lower = label.lowercased()
+        return feedRows.filter {
+            $0.projectLabel == label || $0.projectLabel.lowercased() == lower
         }
     }
 

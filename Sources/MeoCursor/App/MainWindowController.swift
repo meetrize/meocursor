@@ -111,6 +111,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 self.applySnapshot(snap)
             }
         }
+        root.projects.onRevealSession = { [weak self] session in
+            self?.viewModel.revealInFinder(session)
+        }
         root.projects.onOpenHistoricalProject = { [weak self] project in
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }

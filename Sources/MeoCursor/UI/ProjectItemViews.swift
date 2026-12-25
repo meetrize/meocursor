@@ -15,6 +15,10 @@ class ProjectClickableView: NSView {
     var onGenerateCommitPushAll: (() -> Void)?
     /// Open quick prompt composer for this project (text → Cursor chat).
     var onComposePrompt: (() -> Void)?
+    /// Show AI chat history for this project.
+    var onShowChatHistory: (() -> Void)?
+    /// Latest git summary for the SCM group’s first segment (commit history).
+    var displayedGit: ProjectGitSummary?
 
     override var mouseDownCanMoveWindow: Bool { false }
 
@@ -60,12 +64,27 @@ class ProjectClickableView: NSView {
         onComposePrompt?()
     }
 
-    /// Split control: 一键git | ▾ — primary runs pipeline; chevron opens 继续/生成/提交/推送.
+    /// Chat group: 对话图标 | 历史.
+    @objc func chatSplitClicked(_ sender: NSSegmentedControl) {
+        switch sender.selectedSegment {
+        case 0:
+            onComposePrompt?()
+        case 1:
+            onShowChatHistory?()
+        default:
+            break
+        }
+    }
+
+    /// SCM group: Git 图标 | 一键git | ▾.
     @objc func scmSplitClicked(_ sender: NSSegmentedControl) {
         switch sender.selectedSegment {
         case 0:
-            onGenerateCommitPushAll?()
+            guard let git = displayedGit else { return }
+            GitHistoryPopover.show(from: sender, summary: git)
         case 1:
+            onGenerateCommitPushAll?()
+        case 2:
             showSCMMoreMenu(from: sender)
         default:
             break
@@ -93,21 +112,10 @@ class ProjectClickableView: NSView {
         menu.popUp(positioning: nil, at: point, in: control)
     }
 
-    static func makeSmallActionButton(title: String, tooltip: String) -> NSButton {
-        let btn = NSButton(title: title, target: nil, action: nil)
-        btn.bezelStyle = .rounded
-        btn.controlSize = .small
-        btn.font = Theme.monoFont(size: 11)
-        btn.toolTip = tooltip
-        btn.setContentHuggingPriority(.required, for: .horizontal)
-        btn.setContentCompressionResistancePriority(.required, for: .horizontal)
-        return btn
-    }
-
-    /// 「一键git」+ 下拉三角：▾ 展开继续 / 生成 / 提交 / 推送。
-    static func makeSCMSplitControl() -> NSSegmentedControl {
+    /// 对话图标 | 历史图标 — compose + project chat history.
+    static func makeChatSplitControl() -> NSSegmentedControl {
         let control = NSSegmentedControl(
-            labels: ["一键git", ""],
+            labels: ["", ""],
             trackingMode: .momentary,
             target: nil,
             action: nil
@@ -115,60 +123,101 @@ class ProjectClickableView: NSView {
         control.segmentStyle = .rounded
         control.controlSize = .small
         control.font = Theme.monoFont(size: 11)
-        control.setToolTip(
-            "串行：生成 → 等待填入 → 提交 → 推送（上一步完成才做下一步）",
-            forSegment: 0
-        )
-        control.setToolTip("更多：继续 / 生成 / 提交 / 推送", forSegment: 1)
-        control.setWidth(56, forSegment: 0)
-        control.setWidth(20, forSegment: 1)
+        control.setToolTip("向该项目发送提示词（回车或点发送）", forSegment: 0)
+        control.setToolTip("本项目 AI 对话历史", forSegment: 1)
+        control.setWidth(26, forSegment: 0)
+        control.setWidth(26, forSegment: 1)
         if #available(macOS 11.0, *) {
-            let base = NSImage(
-                systemSymbolName: "chevron.down",
-                accessibilityDescription: "更多"
+            let compose = NSImage(
+                systemSymbolName: "bubble.left",
+                accessibilityDescription: "对话"
             )
-            let config = NSImage.SymbolConfiguration(pointSize: 8, weight: .bold)
-            control.setImage(base?.withSymbolConfiguration(config), forSegment: 1)
+            let history = NSImage(
+                systemSymbolName: "clock.arrow.circlepath",
+                accessibilityDescription: "对话历史"
+            )
+            let config = NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)
+            control.setImage(compose?.withSymbolConfiguration(config), forSegment: 0)
+            control.setImage(history?.withSymbolConfiguration(config), forSegment: 1)
+            control.setLabel("", forSegment: 0)
             control.setLabel("", forSegment: 1)
         } else {
-            control.setLabel("▾", forSegment: 1)
+            control.setLabel("对话", forSegment: 0)
+            control.setLabel("历史", forSegment: 1)
         }
         control.setContentHuggingPriority(.required, for: .horizontal)
         control.setContentCompressionResistancePriority(.required, for: .horizontal)
         return control
     }
 
-    /// Compact icon-only git tag; background color encodes clean / dirty / conflict.
-    static func makeGitBadgeButton() -> NSButton {
-        let btn = NSButton(title: "", target: nil, action: nil)
-        btn.bezelStyle = .inline
-        btn.isBordered = false
-        btn.controlSize = .mini
-        btn.imagePosition = .imageOnly
-        btn.toolTip = "点击查看提交历史"
-        btn.focusRingType = .none
-        btn.wantsLayer = true
-        btn.layer?.cornerRadius = 5
-        btn.layer?.masksToBounds = true
-        btn.setContentHuggingPriority(.required, for: .horizontal)
-        btn.setContentCompressionResistancePriority(.required, for: .horizontal)
+    /// Git 图标 | 一键git | ▾ — history / pipeline / more menu.
+    static func makeSCMSplitControl() -> NSSegmentedControl {
+        let control = NSSegmentedControl(
+            labels: ["", "一键git", ""],
+            trackingMode: .momentary,
+            target: nil,
+            action: nil
+        )
+        control.segmentStyle = .rounded
+        control.controlSize = .small
+        control.font = Theme.monoFont(size: 11)
+        control.setToolTip("点击查看提交历史", forSegment: 0)
+        control.setToolTip(
+            "串行：生成 → 等待填入 → 提交 → 推送（上一步完成才做下一步）",
+            forSegment: 1
+        )
+        control.setToolTip("更多：继续 / 生成 / 提交 / 推送", forSegment: 2)
+        control.setWidth(24, forSegment: 0)
+        control.setWidth(56, forSegment: 1)
+        control.setWidth(20, forSegment: 2)
         if #available(macOS 11.0, *) {
-            let base = NSImage(
+            let gitBase = NSImage(
                 systemSymbolName: "arrow.triangle.branch",
                 accessibilityDescription: "Git"
             )
-            let config = NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
-            btn.image = base?.withSymbolConfiguration(config)
+            let gitConfig = NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
+            control.setImage(gitBase?.withSymbolConfiguration(gitConfig), forSegment: 0)
+            control.setLabel("", forSegment: 0)
+
+            let chevron = NSImage(
+                systemSymbolName: "chevron.down",
+                accessibilityDescription: "更多"
+            )
+            let chevronConfig = NSImage.SymbolConfiguration(pointSize: 8, weight: .bold)
+            control.setImage(chevron?.withSymbolConfiguration(chevronConfig), forSegment: 2)
+            control.setLabel("", forSegment: 2)
+        } else {
+            control.setLabel("G", forSegment: 0)
+            control.setLabel("▾", forSegment: 2)
         }
-        return btn
+        control.setContentHuggingPriority(.required, for: .horizontal)
+        control.setContentCompressionResistancePriority(.required, for: .horizontal)
+        return control
     }
 
-    /// Tint git tag background + icon from status (clean / dirty / conflict).
-    static func applyGitBadgeAppearance(_ button: NSButton, git: ProjectGitSummary) {
-        let color = gitBadgeStatusColor(git)
-        button.wantsLayer = true
-        button.layer?.backgroundColor = color.withAlphaComponent(0.22).cgColor
-        button.layer?.cornerRadius = 5
+    /// Tint SCM group’s Git segment icon from status (clean / dirty / conflict).
+    static func applySCMGitAppearance(_ control: NSSegmentedControl, git: ProjectGitSummary?) {
+        let color: NSColor
+        let tip: String
+        if let git {
+            color = gitBadgeStatusColor(git)
+            let status: String
+            if git.hasConflict {
+                status = "冲突"
+            } else if git.dirty {
+                status = "有变更"
+            } else {
+                status = "干净"
+            }
+            let branch = git.branch.isEmpty ? "HEAD" : git.branch
+            tip = "\(branch) · \(status)\n点击查看提交历史"
+            control.setEnabled(true, forSegment: 0)
+        } else {
+            color = Theme.secondaryText
+            tip = "未检测到 Git 仓库"
+            control.setEnabled(false, forSegment: 0)
+        }
+        control.setToolTip(tip, forSegment: 0)
         if #available(macOS 11.0, *) {
             let base = NSImage(
                 systemSymbolName: "arrow.triangle.branch",
@@ -176,20 +225,8 @@ class ProjectClickableView: NSView {
             )
             let config = NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
                 .applying(NSImage.SymbolConfiguration(paletteColors: [color]))
-            button.image = base?.withSymbolConfiguration(config)
-        } else {
-            button.contentTintColor = color
+            control.setImage(base?.withSymbolConfiguration(config), forSegment: 0)
         }
-        let status: String
-        if git.hasConflict {
-            status = "冲突"
-        } else if git.dirty {
-            status = "有变更"
-        } else {
-            status = "干净"
-        }
-        let branch = git.branch.isEmpty ? "HEAD" : git.branch
-        button.toolTip = "\(branch) · \(status)\n点击查看提交历史"
     }
 
     /// Icon-only close control shared by list / card / icon cells.
@@ -236,9 +273,8 @@ final class ProjectListItemView: ProjectClickableView {
     private let nameLabel = NSTextField(labelWithString: "")
     private let metaLabel = NSTextField(labelWithString: "")
     private let statusMark = BusyStatusView()
-    private let composeButton: NSButton
+    private let chatSplit: NSSegmentedControl
     private let scmSplit: NSSegmentedControl
-    private let gitBadge: NSButton
     private let closeButton: NSButton
     private let top = NSStackView()
     private let metaRow = NSStackView()
@@ -249,18 +285,14 @@ final class ProjectListItemView: ProjectClickableView {
     private var statusHeightConstraint: NSLayoutConstraint!
     private var closeHeightConstraint: NSLayoutConstraint!
     private var compact = false
-    private var cachedGit: ProjectGitSummary?
 
-    /// Anchor for the quick-prompt popover.
-    var composeAnchor: NSView { composeButton }
+    /// Anchor for the quick-prompt / chat-history popover.
+    var composeAnchor: NSView { chatSplit }
+    var chatHistoryAnchor: NSView { chatSplit }
 
     override init(frame frameRect: NSRect) {
-        composeButton = ProjectClickableView.makeSmallActionButton(
-            title: "对话",
-            tooltip: "向该项目发送提示词（回车或点发送）"
-        )
+        chatSplit = ProjectClickableView.makeChatSplitControl()
         scmSplit = ProjectClickableView.makeSCMSplitControl()
-        gitBadge = ProjectClickableView.makeGitBadgeButton()
         closeButton = ProjectClickableView.makeCloseIconButton(pointSize: 18)
         super.init(frame: frameRect)
         wantsLayer = true
@@ -278,12 +310,10 @@ final class ProjectListItemView: ProjectClickableView {
         metaLabel.lineBreakMode = .byTruncatingTail
         metaLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        composeButton.target = self
-        composeButton.action = #selector(composePromptTapped)
+        chatSplit.target = self
+        chatSplit.action = #selector(chatSplitClicked(_:))
         scmSplit.target = self
         scmSplit.action = #selector(scmSplitClicked(_:))
-        gitBadge.target = self
-        gitBadge.action = #selector(gitBadgeTapped)
 
         closeButton.target = self
         closeButton.action = #selector(closeTapped)
@@ -294,7 +324,8 @@ final class ProjectListItemView: ProjectClickableView {
         top.spacing = 6
         top.setContentHuggingPriority(.defaultHigh, for: .horizontal)
 
-        metaRow.setViews([gitBadge, metaLabel], in: .leading)
+        // Second row: Git | 一键git | ▾ + meta
+        metaRow.setViews([scmSplit, metaLabel], in: .leading)
         metaRow.orientation = .horizontal
         metaRow.alignment = .centerY
         metaRow.spacing = 6
@@ -309,15 +340,15 @@ final class ProjectListItemView: ProjectClickableView {
         flexSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         flexSpacer.setContentCompressionResistancePriority(.fittingSizeCompression, for: .horizontal)
 
-        composeButton.setContentHuggingPriority(.required, for: .horizontal)
+        chatSplit.setContentHuggingPriority(.required, for: .horizontal)
         scmSplit.setContentHuggingPriority(.required, for: .horizontal)
         closeButton.setContentHuggingPriority(.required, for: .horizontal)
 
-        // status | content | flex | 对话 | 一键git | close
+        // status | content | flex | 对话组 | close
         stack.orientation = .horizontal
         stack.alignment = .centerY
         stack.spacing = 8
-        stack.setViews([statusMark, content, flexSpacer, composeButton, scmSplit, closeButton], in: .leading)
+        stack.setViews([statusMark, content, flexSpacer, chatSplit, closeButton], in: .leading)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
 
@@ -330,8 +361,6 @@ final class ProjectListItemView: ProjectClickableView {
             stack.centerYAnchor.constraint(equalTo: centerYAnchor),
             statusMark.widthAnchor.constraint(equalToConstant: 18),
             statusHeightConstraint,
-            gitBadge.widthAnchor.constraint(equalToConstant: 20),
-            gitBadge.heightAnchor.constraint(equalToConstant: 18),
             closeButton.widthAnchor.constraint(equalToConstant: 28),
             closeHeightConstraint,
         ])
@@ -340,18 +369,13 @@ final class ProjectListItemView: ProjectClickableView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    @objc private func gitBadgeTapped() {
-        guard let git = cachedGit else { return }
-        GitHistoryPopover.show(from: gitBadge, summary: git)
-    }
-
-    /// Compact / strip = single row (git + age beside title). Comfortable / regular = two rows.
+    /// Compact / strip = single row (SCM + age beside title). Comfortable / regular = two rows.
     private func applyRowMode(compact: Bool, strip: Bool) {
         let single = compact || strip
         if single {
-            if gitBadge.superview !== top {
-                gitBadge.removeFromSuperview()
-                top.addArrangedSubview(gitBadge)
+            if scmSplit.superview !== top {
+                scmSplit.removeFromSuperview()
+                top.addArrangedSubview(scmSplit)
             }
             if metaLabel.superview !== top {
                 metaLabel.removeFromSuperview()
@@ -363,15 +387,16 @@ final class ProjectListItemView: ProjectClickableView {
             statusHeightConstraint.constant = strip ? 20 : 28
             closeHeightConstraint.constant = strip ? 20 : 28
         } else {
-            if gitBadge.superview !== metaRow {
-                gitBadge.removeFromSuperview()
-                metaRow.insertArrangedSubview(gitBadge, at: 0)
+            if scmSplit.superview !== metaRow {
+                scmSplit.removeFromSuperview()
+                metaRow.insertArrangedSubview(scmSplit, at: 0)
             }
             if metaLabel.superview !== metaRow {
                 metaLabel.removeFromSuperview()
                 metaRow.addArrangedSubview(metaLabel)
             }
             metaLabel.isHidden = false
+            metaRow.isHidden = false
             content.spacing = 4
             statusHeightConstraint.constant = 40
             closeHeightConstraint.constant = 40
@@ -386,23 +411,16 @@ final class ProjectListItemView: ProjectClickableView {
         nameLabel.stringValue = title
         nameLabel.font = Theme.titleFont(size: strip ? 11 : (compact ? 13 : 15))
         statusMark.isHidden = strip
-        composeButton.isHidden = strip
+        chatSplit.isHidden = strip
         scmSplit.isHidden = strip
         closeButton.isHidden = false
         metaLabel.stringValue = metaLine(project)
         metaLabel.textColor = Theme.secondaryText
         toolTip = projectTooltip(project)
 
-        if let git = project.git, !strip {
-            cachedGit = git
-            gitBadge.isHidden = false
-            ProjectClickableView.applyGitBadgeAppearance(gitBadge, git: git)
-        } else {
-            cachedGit = nil
-            gitBadge.isHidden = true
-        }
-        if !compact && !strip {
-            metaRow.isHidden = gitBadge.isHidden && metaLabel.isHidden
+        displayedGit = strip ? nil : project.git
+        if !strip {
+            ProjectClickableView.applySCMGitAppearance(scmSplit, git: project.git)
         }
 
         statusMark.apply(activity: project.activity)
@@ -425,24 +443,20 @@ final class ProjectCardItemView: ProjectClickableView {
     private let nameLabel = NSTextField(labelWithString: "")
     private let metaLabel = NSTextField(labelWithString: "")
     private let statusMark = BusyStatusView()
-    private let composeButton: NSButton
+    private let chatSplit: NSSegmentedControl
     private let scmSplit: NSSegmentedControl
-    private let gitBadge: NSButton
     private let closeButton: NSButton
     private let glyphBox = NSView()
     private let rootStack = NSStackView()
-    private var cachedGit: ProjectGitSummary?
+    private let metaRow = NSStackView()
 
-    /// Anchor for the quick-prompt popover.
-    var composeAnchor: NSView { composeButton }
+    /// Anchor for the quick-prompt / chat-history popover.
+    var composeAnchor: NSView { chatSplit }
+    var chatHistoryAnchor: NSView { chatSplit }
 
     override init(frame frameRect: NSRect) {
-        composeButton = ProjectClickableView.makeSmallActionButton(
-            title: "对话",
-            tooltip: "向该项目发送提示词（回车或点发送）"
-        )
+        chatSplit = ProjectClickableView.makeChatSplitControl()
         scmSplit = ProjectClickableView.makeSCMSplitControl()
-        gitBadge = ProjectClickableView.makeGitBadgeButton()
         closeButton = ProjectClickableView.makeCloseIconButton(pointSize: 18)
         super.init(frame: frameRect)
         wantsLayer = true
@@ -472,12 +486,10 @@ final class ProjectCardItemView: ProjectClickableView {
         metaLabel.lineBreakMode = .byTruncatingTail
         metaLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        composeButton.target = self
-        composeButton.action = #selector(composePromptTapped)
+        chatSplit.target = self
+        chatSplit.action = #selector(chatSplitClicked(_:))
         scmSplit.target = self
         scmSplit.action = #selector(scmSplitClicked(_:))
-        gitBadge.target = self
-        gitBadge.action = #selector(gitBadgeTapped)
 
         closeButton.target = self
         closeButton.action = #selector(closeTapped)
@@ -488,8 +500,8 @@ final class ProjectCardItemView: ProjectClickableView {
         titleRow.alignment = .centerY
         titleRow.spacing = 8
 
-        // Meta row (second line): git badge + status text
-        let metaRow = NSStackView(views: [gitBadge, metaLabel])
+        // Meta row (second line): Git | 一键git | ▾ + status text
+        metaRow.setViews([scmSplit, metaLabel], in: .leading)
         metaRow.orientation = .horizontal
         metaRow.alignment = .centerY
         metaRow.spacing = 6
@@ -505,15 +517,15 @@ final class ProjectCardItemView: ProjectClickableView {
         let flexSpacer = NSView()
         flexSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         flexSpacer.setContentCompressionResistancePriority(.fittingSizeCompression, for: .horizontal)
-        composeButton.setContentHuggingPriority(.required, for: .horizontal)
+        chatSplit.setContentHuggingPriority(.required, for: .horizontal)
         scmSplit.setContentHuggingPriority(.required, for: .horizontal)
         closeButton.setContentHuggingPriority(.required, for: .horizontal)
 
-        // status | body | flex | 对话 | 一键git | close
+        // status | body | flex | 对话组 | close
         rootStack.orientation = .horizontal
         rootStack.alignment = .centerY
         rootStack.spacing = 8
-        rootStack.setViews([statusMark, body, flexSpacer, composeButton, scmSplit, closeButton], in: .leading)
+        rootStack.setViews([statusMark, body, flexSpacer, chatSplit, closeButton], in: .leading)
         rootStack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(rootStack)
 
@@ -532,8 +544,6 @@ final class ProjectCardItemView: ProjectClickableView {
 
             statusMark.widthAnchor.constraint(equalToConstant: 18),
             statusMark.heightAnchor.constraint(equalToConstant: 44),
-            gitBadge.widthAnchor.constraint(equalToConstant: 20),
-            gitBadge.heightAnchor.constraint(equalToConstant: 18),
             closeButton.widthAnchor.constraint(equalToConstant: 28),
             closeButton.heightAnchor.constraint(equalToConstant: 44),
         ])
@@ -542,16 +552,12 @@ final class ProjectCardItemView: ProjectClickableView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    @objc private func gitBadgeTapped() {
-        guard let git = cachedGit else { return }
-        GitHistoryPopover.show(from: gitBadge, summary: git)
-    }
-
     func apply(_ project: CursorProject, selected: Bool) {
-        composeButton.isHidden = false
+        chatSplit.isHidden = false
         scmSplit.isHidden = false
         closeButton.isHidden = false
         statusMark.isHidden = false
+        metaRow.isHidden = false
         layer?.opacity = 1
 
         glyph.stringValue = ProjectNameGlyph.abbreviation(project.label)
@@ -561,17 +567,8 @@ final class ProjectCardItemView: ProjectClickableView {
         metaLabel.textColor = Theme.secondaryText
         toolTip = projectTooltip(project)
 
-        if let git = project.git {
-            cachedGit = git
-            gitBadge.isHidden = false
-            ProjectClickableView.applyGitBadgeAppearance(gitBadge, git: git)
-        } else {
-            cachedGit = nil
-            gitBadge.isHidden = true
-        }
-        if let metaRow = gitBadge.superview {
-            metaRow.isHidden = false
-        }
+        displayedGit = project.git
+        ProjectClickableView.applySCMGitAppearance(scmSplit, git: project.git)
 
         let color = Theme.activityColor(project.activity)
         glyphBox.layer?.backgroundColor = color.withAlphaComponent(0.12).cgColor
@@ -582,12 +579,12 @@ final class ProjectCardItemView: ProjectClickableView {
 
     /// Card chrome for closed / historical workspaces (open on click).
     func applyHistorical(_ project: HistoricalProject) {
-        composeButton.isHidden = true
+        chatSplit.isHidden = true
         scmSplit.isHidden = true
-        gitBadge.isHidden = true
-        cachedGit = nil
+        displayedGit = nil
         closeButton.isHidden = true
         statusMark.isHidden = true
+        metaRow.isHidden = false
         layer?.opacity = 0.92
 
         glyph.stringValue = ProjectNameGlyph.abbreviation(project.label)
@@ -596,9 +593,6 @@ final class ProjectCardItemView: ProjectClickableView {
         metaLabel.stringValue = "已关闭 · \(abbreviateHomePath(project.path))"
         metaLabel.textColor = Theme.secondaryText
         metaLabel.isHidden = false
-        if let metaRow = gitBadge.superview {
-            metaRow.isHidden = false
-        }
 
         glyphBox.layer?.backgroundColor = Theme.secondaryText.withAlphaComponent(0.10).cgColor
         glyph.textColor = Theme.secondaryText
@@ -838,12 +832,12 @@ private func gitBadgeStatusColor(_ git: ProjectGitSummary) -> NSColor {
     return Theme.idle
 }
 
-/// Click-to-show git history. Shared by list + card badges.
+/// Click-to-show git history. Shared by list + card SCM group.
 /// Uses a resizable floating panel (NSPopover cannot be user-resized).
 private enum GitHistoryPopover {
     private static var activePanel: NSPanel?
 
-    static func show(from button: NSButton, summary: ProjectGitSummary) {
+    static func show(from anchor: NSView, summary: ProjectGitSummary) {
         if let panel = activePanel, panel.isVisible {
             panel.close()
             activePanel = nil
@@ -870,22 +864,7 @@ private enum GitHistoryPopover {
         panel.contentViewController = host
         panel.setContentSize(NSSize(width: width, height: height))
 
-        if let window = button.window {
-            let buttonRect = button.convert(button.bounds, to: nil)
-            let screenRect = window.convertToScreen(buttonRect)
-            var origin = NSPoint(x: screenRect.minX, y: screenRect.maxY + 6)
-            if let screen = window.screen ?? NSScreen.main {
-                let visible = screen.visibleFrame
-                origin.x = min(max(origin.x, visible.minX + 8), visible.maxX - width - 8)
-                // Prefer below the badge; if no room, place above.
-                if origin.y + height > visible.maxY {
-                    origin.y = screenRect.minY - height - 6
-                }
-                origin.y = min(max(origin.y, visible.minY + 8), visible.maxY - height - 8)
-            }
-            panel.setFrameOrigin(origin)
-        }
-
+        positionPanel(panel, width: width, height: height, relativeTo: anchor)
         panel.makeKeyAndOrderFront(nil)
         activePanel = panel
 
@@ -912,6 +891,89 @@ private enum GitHistoryPopover {
         if activePanel === panel { activePanel = nil }
         GitCommitQuickTip.hide()
     }
+}
+
+/// Click-to-show AI chat history for one project (from already-scanned feed).
+enum ProjectChatHistoryPopover {
+    private static var activePanel: NSPanel?
+    private static let maxSessions = 40
+
+    static func show(
+        from anchor: NSView,
+        sessions: [TranscriptSession],
+        projectLabel: String,
+        onReveal: ((TranscriptSession) -> Void)?
+    ) {
+        if let panel = activePanel, panel.isVisible {
+            panel.close()
+            activePanel = nil
+            return
+        }
+
+        let width: CGFloat = 420
+        let height: CGFloat = 360
+        let capped = Array(sessions.prefix(maxSessions))
+        let host = ProjectChatHistoryController(
+            sessions: capped,
+            projectLabel: projectLabel,
+            onReveal: { session in
+                onReveal?(session)
+            }
+        )
+
+        let panel = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: width, height: height),
+            styleMask: [.titled, .closable, .resizable, .utilityWindow],
+            backing: .buffered,
+            defer: false
+        )
+        panel.title = "对话历史 · \(projectLabel)"
+        panel.isFloatingPanel = true
+        panel.becomesKeyOnlyIfNeeded = false
+        panel.level = .floating
+        panel.hidesOnDeactivate = true
+        panel.isReleasedWhenClosed = false
+        panel.minSize = NSSize(width: 300, height: 220)
+        panel.contentViewController = host
+        panel.setContentSize(NSSize(width: width, height: height))
+
+        positionPanel(panel, width: width, height: height, relativeTo: anchor)
+        panel.makeKeyAndOrderFront(nil)
+        activePanel = panel
+
+        let center = NotificationCenter.default
+        center.addObserver(
+            forName: NSWindow.willCloseNotification,
+            object: panel,
+            queue: .main
+        ) { _ in
+            if activePanel === panel { activePanel = nil }
+        }
+        center.addObserver(
+            forName: NSWindow.didResignKeyNotification,
+            object: panel,
+            queue: .main
+        ) { [weak panel] _ in
+            guard let panel, activePanel === panel else { return }
+            panel.close()
+        }
+    }
+}
+
+private func positionPanel(_ panel: NSPanel, width: CGFloat, height: CGFloat, relativeTo anchor: NSView) {
+    guard let window = anchor.window else { return }
+    let anchorRect = anchor.convert(anchor.bounds, to: nil)
+    let screenRect = window.convertToScreen(anchorRect)
+    var origin = NSPoint(x: screenRect.minX, y: screenRect.maxY + 6)
+    if let screen = window.screen ?? NSScreen.main {
+        let visible = screen.visibleFrame
+        origin.x = min(max(origin.x, visible.minX + 8), visible.maxX - width - 8)
+        if origin.y + height > visible.maxY {
+            origin.y = screenRect.minY - height - 6
+        }
+        origin.y = min(max(origin.y, visible.minY + 8), visible.maxY - height - 8)
+    }
+    panel.setFrameOrigin(origin)
 }
 
 private final class FlippedClipDocument: NSView {
@@ -1406,6 +1468,254 @@ private extension ProjectClickableView {
                 : Theme.divider.cgColor
             layer?.borderWidth = selected ? 1.5 : 1
         }
+    }
+}
+
+// MARK: - Project chat history panel
+
+private final class ProjectChatHistoryController: NSViewController {
+    private let sessions: [TranscriptSession]
+    private let projectLabel: String
+    private let onReveal: (TranscriptSession) -> Void
+    private weak var scrollView: NSScrollView?
+
+    init(
+        sessions: [TranscriptSession],
+        projectLabel: String,
+        onReveal: @escaping (TranscriptSession) -> Void
+    ) {
+        self.sessions = sessions
+        self.projectLabel = projectLabel
+        self.onReveal = onReveal
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func loadView() {
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 420, height: 360))
+        root.wantsLayer = true
+        root.layer?.backgroundColor = Theme.panel.cgColor
+
+        let countText = sessions.isEmpty
+            ? "暂无会话"
+            : "最近 \(sessions.count) 条 · 点击在 Finder 中定位"
+        let sectionLabel = NSTextField(labelWithString: countText)
+        sectionLabel.font = Theme.titleFont(size: 11)
+        sectionLabel.textColor = Theme.secondaryText
+        sectionLabel.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(sectionLabel)
+
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = false
+        scroll.autohidesScrollers = true
+        scroll.borderType = .noBorder
+        scroll.drawsBackground = false
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scrollView = scroll
+
+        let document = FlippedClipDocument()
+        document.translatesAutoresizingMaskIntoConstraints = false
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 0
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        document.addSubview(stack)
+        scroll.documentView = document
+
+        let rows: [NSView]
+        if sessions.isEmpty {
+            let empty = NSTextField(labelWithString: "该项目暂无 AI 对话记录")
+            empty.font = Theme.bodyFont(size: 12)
+            empty.textColor = Theme.secondaryText
+            empty.translatesAutoresizingMaskIntoConstraints = false
+            rows = [empty]
+        } else {
+            rows = sessions.enumerated().map { index, session in
+                makeSessionRow(session: session, showDivider: index < sessions.count - 1)
+            }
+        }
+        stack.setViews(rows, in: .leading)
+        for row in rows {
+            row.translatesAutoresizingMaskIntoConstraints = false
+            row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        }
+
+        root.addSubview(scroll)
+        view = root
+
+        NSLayoutConstraint.activate([
+            sectionLabel.topAnchor.constraint(equalTo: root.topAnchor, constant: 12),
+            sectionLabel.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 14),
+            sectionLabel.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -14),
+
+            scroll.topAnchor.constraint(equalTo: sectionLabel.bottomAnchor, constant: 8),
+            scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -8),
+
+            document.widthAnchor.constraint(equalTo: scroll.widthAnchor),
+            stack.topAnchor.constraint(equalTo: document.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: 10),
+            stack.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -10),
+            stack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -8),
+            stack.widthAnchor.constraint(equalTo: document.widthAnchor, constant: -20),
+        ])
+    }
+
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        scrollToTop()
+        DispatchQueue.main.async { [weak self] in
+            self?.scrollToTop()
+        }
+    }
+
+    private func scrollToTop() {
+        guard let scroll = scrollView, let document = scroll.documentView else { return }
+        document.layoutSubtreeIfNeeded()
+        scroll.layoutSubtreeIfNeeded()
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: 0))
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
+
+    private func makeSessionRow(session: TranscriptSession, showDivider: Bool) -> NSView {
+        let row = ChatHistoryRowView(frame: .zero)
+        row.session = session
+        row.onReveal = { [weak self] s in
+            self?.onReveal(s)
+        }
+
+        let mark = BusyStatusView(frame: NSRect(x: 0, y: 0, width: 12, height: 12))
+        let errored = session.endedWithError && session.turnStatus == .ended
+        if errored {
+            mark.apply(activity: .alert(message: session.endedError ?? "对话异常结束"))
+        } else {
+            mark.setActive(session.turnStatus == .streaming, color: Theme.turnColor(session.turnStatus))
+        }
+        mark.translatesAutoresizingMaskIntoConstraints = false
+
+        let time = NSTextField(labelWithString: RelativeTime.clock(session.modifiedAt))
+        time.font = Theme.monoFont(size: 10)
+        time.textColor = Theme.secondaryText
+        time.setContentHuggingPriority(.required, for: .horizontal)
+        time.translatesAutoresizingMaskIntoConstraints = false
+
+        let status = NSTextField(labelWithString: errored ? "异常" : session.turnStatus.shortLabel)
+        status.font = Theme.monoFont(size: 10)
+        status.textColor = errored ? Theme.alert : Theme.turnColor(session.turnStatus)
+        status.setContentHuggingPriority(.required, for: .horizontal)
+        status.translatesAutoresizingMaskIntoConstraints = false
+
+        let promptText: String
+        if errored, let err = session.endedError, !err.isEmpty {
+            promptText = "异常：" + TranscriptPreviewReader.abbreviate(err, limit: 48)
+        } else if session.lastPrompt.isEmpty {
+            promptText = "（无提示词预览）"
+        } else {
+            promptText = TranscriptPreviewReader.abbreviate(session.lastPrompt, limit: 64)
+        }
+        let prompt = NSTextField(labelWithString: promptText)
+        prompt.font = Theme.bodyFont(size: 12)
+        prompt.textColor = errored ? Theme.alert : Theme.primaryText
+        prompt.lineBreakMode = .byTruncatingTail
+        prompt.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        prompt.translatesAutoresizingMaskIntoConstraints = false
+
+        row.addSubview(mark)
+        row.addSubview(time)
+        row.addSubview(status)
+        row.addSubview(prompt)
+
+        var constraints: [NSLayoutConstraint] = [
+            mark.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 4),
+            mark.topAnchor.constraint(equalTo: row.topAnchor, constant: 10),
+            mark.widthAnchor.constraint(equalToConstant: 12),
+            mark.heightAnchor.constraint(equalToConstant: 12),
+
+            time.leadingAnchor.constraint(equalTo: mark.trailingAnchor, constant: 8),
+            time.centerYAnchor.constraint(equalTo: mark.centerYAnchor),
+
+            status.leadingAnchor.constraint(equalTo: time.trailingAnchor, constant: 8),
+            status.centerYAnchor.constraint(equalTo: mark.centerYAnchor),
+
+            prompt.leadingAnchor.constraint(equalTo: mark.trailingAnchor, constant: 8),
+            prompt.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -4),
+            prompt.topAnchor.constraint(equalTo: mark.bottomAnchor, constant: 4),
+            prompt.bottomAnchor.constraint(equalTo: row.bottomAnchor, constant: showDivider ? -9 : -8),
+
+            row.heightAnchor.constraint(greaterThanOrEqualToConstant: showDivider ? 48 : 44),
+        ]
+
+        if showDivider {
+            let line = NSView()
+            line.wantsLayer = true
+            line.layer?.backgroundColor = Theme.divider.withAlphaComponent(0.7).cgColor
+            line.translatesAutoresizingMaskIntoConstraints = false
+            row.addSubview(line)
+            constraints.append(contentsOf: [
+                line.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 4),
+                line.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -4),
+                line.bottomAnchor.constraint(equalTo: row.bottomAnchor),
+                line.heightAnchor.constraint(equalToConstant: 1),
+            ])
+        }
+
+        NSLayoutConstraint.activate(constraints)
+
+        let tipPrompt = session.lastPrompt.isEmpty ? nil : session.lastPrompt
+        let tipAnswer = session.lastAnswer.isEmpty ? nil : session.lastAnswer
+        row.toolTip = [
+            errored ? "异常" : session.turnStatus.shortLabel,
+            RelativeTime.format(session.modifiedAt),
+            tipPrompt.map { "提示词：\($0)" },
+            tipAnswer.map { "回答：\($0)" },
+            "点击在 Finder 中定位",
+        ].compactMap { $0 }.joined(separator: "\n")
+
+        return row
+    }
+}
+
+private final class ChatHistoryRowView: NSView {
+    var session: TranscriptSession?
+    var onReveal: ((TranscriptSession) -> Void)?
+
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        frame.contains(point) ? self : nil
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .pointingHand)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let session else { return }
+        onReveal?(session)
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        layer?.backgroundColor = Theme.background.cgColor
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        layer?.backgroundColor = nil
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(
+            rect: bounds,
+            options: [.activeInKeyWindow, .mouseEnteredAndExited, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        ))
     }
 }
 
