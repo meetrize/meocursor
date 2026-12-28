@@ -36,6 +36,15 @@ enum ProjectWallDensity: String, CaseIterable {
         case .compact: return "紧凑"
         }
     }
+
+    /// SF Symbol for chrome density control.
+    var symbolName: String {
+        switch self {
+        case .comfortable: return "arrow.up.and.down.square"
+        case .regular: return "square"
+        case .compact: return "arrow.down.right.and.arrow.up.left"
+        }
+    }
 }
 
 enum DisplayMode: String {

@@ -30,10 +30,9 @@ final class ProjectWallView: NSView {
     /// Fired when the「自动继续」switch changes (Preferences already updated).
     var onAutoContinuePreferenceChanged: (() -> Void)?
 
-    private static let compactChromeWidth: CGFloat = 340
-    /// Switch segmented tabs to a single layout popup (~100–180pt).
+    /// Switch to strip-friendly layout / force compact density below this width.
     private static let popupChromeWidth: CGFloat = 180
-    /// Hide chrome title; keep only tiny layout/density popups.
+    /// Hide search; keep icon controls only.
     private static let microChromeWidth: CGFloat = 110
     private static let historyRowHeight: CGFloat = 52
     private static let historyGap: CGFloat = 6
@@ -42,25 +41,21 @@ final class ProjectWallView: NSView {
     private static let scrollingEdgeInset: CGFloat = 16
     private static let stripScrollingEdgeInset: CGFloat = 8
 
-    private enum ChromeStyle {
-        case regular
-        case iconTabs
-        case popup
-        case micro
-    }
-
+    private let searchField = NSSearchField()
     private let layoutControl = NSSegmentedControl()
-    private let layoutPopup = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let densityButton = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let autoContinueLabel = NSTextField(labelWithString: "自动继续")
+    private let densityControl = NSSegmentedControl()
+    private let autoContinueIcon = NSImageView()
     private let autoContinueSwitch = NSSwitch()
     private let scroll = NSScrollView()
     private let document = FlippedClipView()
     private let emptyLabel = NSTextField(wrappingLabelWithString: "")
 
+    private var allProjects: [CursorProject] = []
+    private var allHistorical: [HistoricalProject] = []
     private var rows: [CursorProject] = []
     private var historicalRows: [HistoricalProject] = []
     private var feedRows: [TranscriptSession] = []
+    private var searchQuery: String = ""
     private var selectedID: String?
     private var itemViews: [String: NSView] = [:]
     private var historicalViews: [String: NSView] = [:]
@@ -69,7 +64,6 @@ final class ProjectWallView: NSView {
     private var lastSignature: String = ""
     private var layoutMode: ProjectWallLayout = Preferences.projectWallLayout
     private var density: ProjectWallDensity = Preferences.projectWallDensity
-    private var chromeStyle: ChromeStyle = .regular
     private var presence: CursorPresence = .notRunning
     /// Last width used for effective layout mode/density (forces item rebuild when strip kicks in).
     private var lastEffectiveLayoutKey: String = ""
@@ -79,56 +73,55 @@ final class ProjectWallView: NSView {
         wantsLayer = true
         layer?.backgroundColor = Theme.background.cgColor
 
+        searchField.placeholderString = "搜索项目"
+        searchField.font = Theme.monoFont(size: 11)
+        searchField.focusRingType = .exterior
+        searchField.sendsSearchStringImmediately = true
+        searchField.sendsWholeSearchString = false
+        searchField.target = self
+        searchField.action = #selector(searchChanged(_:))
+        searchField.delegate = self
+        searchField.toolTip = "按名称 / 路径 / 备注 / 分支模糊搜索"
+        addSubview(searchField)
+
         layoutControl.segmentCount = ProjectWallLayout.allCases.count
-        for (i, mode) in ProjectWallLayout.allCases.enumerated() {
-            layoutControl.setLabel(mode.title, forSegment: i)
-            layoutControl.setToolTip(mode.title, forSegment: i)
-        }
         layoutControl.selectedSegment = ProjectWallLayout.allCases.firstIndex(of: layoutMode) ?? 0
         layoutControl.segmentStyle = .rounded
+        layoutControl.trackingMode = .selectOne
+        layoutControl.controlSize = .small
         layoutControl.target = self
         layoutControl.action = #selector(layoutChanged(_:))
-        layoutControl.font = Theme.monoFont(size: 11)
+        layoutControl.toolTip = "布局"
         addSubview(layoutControl)
 
-        layoutPopup.removeAllItems()
-        for mode in ProjectWallLayout.allCases {
-            layoutPopup.addItem(withTitle: mode.title)
-            if #available(macOS 11.0, *),
-               let item = layoutPopup.lastItem {
-                let config = NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)
-                item.image = NSImage(systemSymbolName: mode.symbolName, accessibilityDescription: mode.title)?
-                    .withSymbolConfiguration(config)
-            }
+        densityControl.segmentCount = ProjectWallDensity.allCases.count
+        densityControl.selectedSegment = ProjectWallDensity.allCases.firstIndex(of: density) ?? 1
+        densityControl.segmentStyle = .rounded
+        densityControl.trackingMode = .selectOne
+        densityControl.controlSize = .small
+        densityControl.target = self
+        densityControl.action = #selector(densityChanged(_:))
+        densityControl.toolTip = "显示密度"
+        addSubview(densityControl)
+
+        let autoTip = "开启后：对话失败时自动向该窗口发送「继续」（开发用）"
+        autoContinueIcon.imageScaling = .scaleProportionallyDown
+        autoContinueIcon.contentTintColor = Theme.secondaryText
+        autoContinueIcon.toolTip = autoTip
+        if #available(macOS 11.0, *) {
+            let config = NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)
+            autoContinueIcon.image = NSImage(
+                systemSymbolName: "arrow.clockwise",
+                accessibilityDescription: "自动继续"
+            )?.withSymbolConfiguration(config)
         }
-        layoutPopup.selectItem(at: ProjectWallLayout.allCases.firstIndex(of: layoutMode) ?? 0)
-        layoutPopup.target = self
-        layoutPopup.action = #selector(layoutPopupChanged(_:))
-        layoutPopup.font = Theme.monoFont(size: 10)
-        layoutPopup.toolTip = "布局"
-        layoutPopup.isHidden = true
-        addSubview(layoutPopup)
+        addSubview(autoContinueIcon)
 
-        densityButton.removeAllItems()
-        for d in ProjectWallDensity.allCases {
-            densityButton.addItem(withTitle: d.title)
-        }
-        densityButton.selectItem(at: ProjectWallDensity.allCases.firstIndex(of: density) ?? 1)
-        densityButton.target = self
-        densityButton.action = #selector(densityChanged(_:))
-        densityButton.font = Theme.monoFont(size: 11)
-        densityButton.toolTip = "显示密度"
-        addSubview(densityButton)
-
-        autoContinueLabel.font = Theme.monoFont(size: 11)
-        autoContinueLabel.textColor = Theme.secondaryText
-        autoContinueLabel.toolTip = "开启后：对话失败时自动向该窗口发送「继续」（开发用）"
-        addSubview(autoContinueLabel)
-
+        autoContinueSwitch.controlSize = .mini
         autoContinueSwitch.state = Preferences.autoContinueOnError ? .on : .off
         autoContinueSwitch.target = self
         autoContinueSwitch.action = #selector(autoContinueToggled(_:))
-        autoContinueSwitch.toolTip = "开启后：对话失败时自动向该窗口发送「继续」（开发用）"
+        autoContinueSwitch.toolTip = autoTip
         addSubview(autoContinueSwitch)
 
         document.wantsLayer = true
@@ -149,7 +142,7 @@ final class ProjectWallView: NSView {
         emptyLabel.isHidden = true
         addSubview(emptyLabel)
 
-        applyTabChrome(iconMode: false)
+        applyIconChrome()
     }
 
     @available(*, unavailable)
@@ -157,169 +150,74 @@ final class ProjectWallView: NSView {
 
     override func layout() {
         super.layout()
-        let style = chromeStyle(for: bounds.width)
-        if style != chromeStyle {
-            let wasIcon = chromeStyle == .iconTabs
-            chromeStyle = style
-            let iconMode = style == .iconTabs
-            if iconMode != wasIcon {
-                applyTabChrome(iconMode: iconMode)
-            }
+        let width = bounds.width
+        let micro = width < Self.microChromeWidth
+        let narrow = width < Self.popupChromeWidth
+        let pad: CGFloat = micro ? 4 : (narrow ? 6 : 10)
+        let chromeH: CGFloat = 32
+        let controlH: CGFloat = 22
+        let gap: CGFloat = 4
+        let y = bounds.height - chromeH + (chromeH - controlH) / 2
+
+        // Right cluster: layout | density | auto icon + mini switch
+        let switchSize = autoContinueSwitch.fittingSize
+        let switchW = max(24, switchSize.width)
+        let switchH = max(14, switchSize.height)
+        let iconSize: CGFloat = 12
+        let layoutSegW: CGFloat = micro ? 18 : 22
+        let densitySegW: CGFloat = micro ? 18 : 22
+        let layoutW = layoutSegW * CGFloat(layoutControl.segmentCount) + 4
+        let densityW = densitySegW * CGFloat(densityControl.segmentCount) + 4
+
+        let showAuto = !micro
+        let showSearch = !micro
+        autoContinueIcon.isHidden = !showAuto
+        autoContinueSwitch.isHidden = !showAuto
+        searchField.isHidden = !showSearch
+        layoutControl.isHidden = false
+        densityControl.isHidden = false
+
+        var rightX = width - pad
+        if showAuto {
+            rightX -= switchW
+            autoContinueSwitch.frame = NSRect(
+                x: rightX,
+                y: y + (controlH - switchH) / 2,
+                width: switchW,
+                height: switchH
+            )
+            rightX -= gap + iconSize
+            autoContinueIcon.frame = NSRect(
+                x: rightX,
+                y: y + (controlH - iconSize) / 2,
+                width: iconSize,
+                height: iconSize
+            )
+            rightX -= gap
         }
 
-        let pad: CGFloat
-        let chromeH: CGFloat
-        switch style {
-        case .micro:
-            // ~100pt: layout + density only; hide auto-continue chrome.
-            pad = 4
-            chromeH = 28
-            layoutControl.isHidden = true
-            layoutPopup.isHidden = false
-            densityButton.isHidden = false
-            autoContinueLabel.isHidden = true
-            autoContinueSwitch.isHidden = true
-            densityButton.font = Theme.monoFont(size: 9)
-            let btnH: CGFloat = 22
-            let layoutW: CGFloat = max(28, floor((bounds.width - pad * 3) * 0.55))
-            let densityW = max(24, bounds.width - pad * 3 - layoutW)
-            let y = bounds.height - chromeH + 3
-            layoutPopup.frame = NSRect(x: pad, y: y, width: layoutW, height: btnH)
-            densityButton.frame = NSRect(
-                x: pad * 2 + layoutW,
-                y: y,
-                width: densityW,
-                height: btnH
-            )
+        rightX -= densityW
+        densityControl.frame = NSRect(x: rightX, y: y, width: densityW, height: controlH)
+        for i in 0..<densityControl.segmentCount {
+            densityControl.setWidth(densitySegW, forSegment: i)
+        }
+        rightX -= gap
 
-        case .popup:
-            pad = 6
-            chromeH = 30
-            layoutControl.isHidden = true
-            layoutPopup.isHidden = false
-            densityButton.isHidden = false
-            autoContinueLabel.isHidden = true
-            autoContinueSwitch.isHidden = false
-            densityButton.font = Theme.monoFont(size: 10)
-            let btnH: CGFloat = 24
-            let switchSize = autoContinueSwitch.fittingSize
-            let switchW = max(32, switchSize.width)
-            let switchH = max(18, switchSize.height)
-            let densityW: CGFloat = 52
-            let y = bounds.height - 27
-            autoContinueSwitch.frame = NSRect(
-                x: bounds.width - pad - switchW,
-                y: y + (btnH - switchH) / 2,
-                width: switchW,
-                height: switchH
-            )
-            densityButton.frame = NSRect(
-                x: autoContinueSwitch.frame.minX - 6 - densityW,
-                y: y,
-                width: densityW,
-                height: btnH
-            )
-            layoutPopup.frame = NSRect(
-                x: pad,
-                y: y,
-                width: max(40, densityButton.frame.minX - pad - 6),
-                height: btnH
-            )
-
-        case .iconTabs:
-            pad = 8
-            chromeH = 48
-            layoutControl.isHidden = false
-            layoutPopup.isHidden = true
-            densityButton.isHidden = false
-            autoContinueLabel.isHidden = true
-            autoContinueSwitch.isHidden = false
-            densityButton.font = Theme.monoFont(size: 10)
-            let topY = bounds.height - 16
-            let switchSize = autoContinueSwitch.fittingSize
-            let switchW = max(32, switchSize.width)
-            let switchH = max(18, switchSize.height)
-            let densityW: CGFloat = 48
-            autoContinueSwitch.frame = NSRect(
-                x: bounds.width - pad - switchW,
-                y: topY - 4,
-                width: switchW,
-                height: switchH
-            )
-            densityButton.frame = NSRect(
-                x: autoContinueSwitch.frame.minX - 6 - densityW,
-                y: topY - 5,
-                width: densityW,
-                height: 20
-            )
-
-            let controlY = bounds.height - 42
-            let controlW = max(72, densityButton.frame.minX - pad - 6)
-            layoutControl.frame = NSRect(x: pad, y: controlY, width: controlW, height: 22)
-            let segW = max(18, floor((controlW - 4) / CGFloat(layoutControl.segmentCount)))
-            for i in 0..<layoutControl.segmentCount {
-                layoutControl.setWidth(segW, forSegment: i)
-            }
-
-        case .regular:
-            pad = 16
-            chromeH = 36
-            layoutControl.isHidden = false
-            layoutPopup.isHidden = true
-            densityButton.isHidden = false
-            autoContinueLabel.isHidden = false
-            autoContinueSwitch.isHidden = false
-            densityButton.font = Theme.monoFont(size: 11)
-            autoContinueLabel.font = Theme.monoFont(size: 11)
-            let topY = bounds.height - 30
-
-            let switchSize = autoContinueSwitch.fittingSize
-            let switchW = max(36, switchSize.width)
-            let switchH = max(20, switchSize.height)
-            autoContinueSwitch.frame = NSRect(
-                x: bounds.width - 12 - switchW,
-                y: topY - 1,
-                width: switchW,
-                height: switchH
-            )
-
-            autoContinueLabel.sizeToFit()
-            let labelW = max(48, autoContinueLabel.fittingSize.width)
-            autoContinueLabel.frame = NSRect(
-                x: autoContinueSwitch.frame.minX - 6 - labelW,
-                y: topY + 2,
-                width: labelW,
-                height: 16
-            )
-
-            let densityW: CGFloat = 72
-            densityButton.frame = NSRect(
-                x: autoContinueLabel.frame.minX - 10 - densityW,
-                y: topY - 2,
-                width: densityW,
-                height: 24
-            )
-
-            let controlX = pad
-            let controlW = max(160, densityButton.frame.minX - controlX - 8)
-            layoutControl.frame = NSRect(x: controlX, y: topY - 2, width: controlW, height: 24)
-            let segW = max(40, floor((controlW - 8) / CGFloat(layoutControl.segmentCount)))
-            for i in 0..<layoutControl.segmentCount {
-                layoutControl.setWidth(segW, forSegment: i)
-            }
+        rightX -= layoutW
+        layoutControl.frame = NSRect(x: rightX, y: y, width: layoutW, height: controlH)
+        for i in 0..<layoutControl.segmentCount {
+            layoutControl.setWidth(layoutSegW, forSegment: i)
         }
 
-        scroll.frame = NSRect(x: 0, y: 0, width: bounds.width, height: max(0, bounds.height - chromeH))
-        let emptyInset: CGFloat = bounds.width < 120 ? 8 : 24
+        if showSearch {
+            let searchW = max(56, rightX - pad - gap)
+            searchField.frame = NSRect(x: pad, y: y, width: searchW, height: controlH)
+        }
+
+        scroll.frame = NSRect(x: 0, y: 0, width: width, height: max(0, bounds.height - chromeH))
+        let emptyInset: CGFloat = width < 120 ? 8 : 24
         emptyLabel.frame = bounds.insetBy(dx: emptyInset, dy: max(CGFloat(40), chromeH + 16))
         relayoutItems()
-    }
-
-    private func chromeStyle(for width: CGFloat) -> ChromeStyle {
-        if width < Self.microChromeWidth { return .micro }
-        if width < Self.popupChromeWidth { return .popup }
-        if width < Self.compactChromeWidth { return .iconTabs }
-        return .regular
     }
 
     /// Auto-tighten presentation when the column is a vertical strip (~100pt).
@@ -339,8 +237,8 @@ final class ProjectWallView: NSView {
     }
 
     func apply(_ snapshot: PortalSnapshot) {
-        rows = snapshot.projects
-        historicalRows = snapshot.historicalProjects
+        allProjects = snapshot.projects
+        allHistorical = snapshot.historicalProjects
         feedRows = snapshot.feed
         selectedID = snapshot.filteredProjectID
         presence = snapshot.presence
@@ -350,17 +248,109 @@ final class ProjectWallView: NSView {
             autoContinueSwitch.state = wantOn
         }
 
-        if rows.isEmpty && historicalRows.isEmpty {
+        applySearchFilter(preferSnapshotEmptyCopy: true)
+        needsLayout = true
+    }
+
+    // MARK: - Controls
+
+    private func applyIconChrome() {
+        let config: NSImage.SymbolConfiguration?
+        if #available(macOS 11.0, *) {
+            config = NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)
+        } else {
+            config = nil
+        }
+        for (i, mode) in ProjectWallLayout.allCases.enumerated() {
+            layoutControl.setToolTip(mode.title, forSegment: i)
+            layoutControl.setLabel("", forSegment: i)
+            if #available(macOS 11.0, *), let config {
+                let image = NSImage(systemSymbolName: mode.symbolName, accessibilityDescription: mode.title)?
+                    .withSymbolConfiguration(config)
+                layoutControl.setImage(image, forSegment: i)
+                layoutControl.setImageScaling(.scaleProportionallyDown, forSegment: i)
+            }
+        }
+        for (i, d) in ProjectWallDensity.allCases.enumerated() {
+            densityControl.setToolTip(d.title, forSegment: i)
+            densityControl.setLabel("", forSegment: i)
+            if #available(macOS 11.0, *), let config {
+                let image = NSImage(systemSymbolName: d.symbolName, accessibilityDescription: d.title)?
+                    .withSymbolConfiguration(config)
+                densityControl.setImage(image, forSegment: i)
+                densityControl.setImageScaling(.scaleProportionallyDown, forSegment: i)
+            }
+        }
+    }
+
+    private func setLayoutMode(_ mode: ProjectWallLayout) {
+        layoutMode = mode
+        Preferences.projectWallLayout = mode
+        layoutControl.selectedSegment = ProjectWallLayout.allCases.firstIndex(of: mode) ?? 0
+        lastSignature = ""
+        rebuildItems()
+        needsLayout = true
+    }
+
+    @objc private func layoutChanged(_ sender: NSSegmentedControl) {
+        let idx = sender.selectedSegment
+        guard idx >= 0, idx < ProjectWallLayout.allCases.count else { return }
+        setLayoutMode(ProjectWallLayout.allCases[idx])
+    }
+
+    @objc private func autoContinueToggled(_ sender: NSSwitch) {
+        Preferences.autoContinueOnError = (sender.state == .on)
+        refreshItemContent()
+        onAutoContinuePreferenceChanged?()
+    }
+
+    @objc private func densityChanged(_ sender: NSSegmentedControl) {
+        let idx = sender.selectedSegment
+        guard idx >= 0, idx < ProjectWallDensity.allCases.count else { return }
+        density = ProjectWallDensity.allCases[idx]
+        Preferences.projectWallDensity = density
+        lastSignature = ""
+        rebuildItems()
+        needsLayout = true
+    }
+
+    @objc private func searchChanged(_ sender: NSSearchField) {
+        applySearchFilter()
+    }
+
+    // MARK: - Search
+
+    private func applySearchFilter(preferSnapshotEmptyCopy: Bool = false) {
+        searchQuery = searchField.stringValue
+        rows = allProjects.filter { Self.projectMatches($0, query: searchQuery) }
+        historicalRows = allHistorical.filter { Self.historicalMatches($0, query: searchQuery) }
+
+        let hasSource = !allProjects.isEmpty || !allHistorical.isEmpty
+        let hasVisible = !rows.isEmpty || !historicalRows.isEmpty
+        let queryActive = !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
+        if !hasSource {
             emptyLabel.isHidden = false
             scroll.isHidden = true
-            switch snapshot.presence {
-            case .notRunning:
-                emptyLabel.stringValue = "暂无历史项目"
-            case .runningNoWorkspace:
-                emptyLabel.stringValue = "正在扫描工作区…"
-            case .running:
-                emptyLabel.stringValue = "暂无打开的项目"
+            if preferSnapshotEmptyCopy {
+                switch presence {
+                case .notRunning:
+                    emptyLabel.stringValue = "暂无历史项目"
+                case .runningNoWorkspace:
+                    emptyLabel.stringValue = "正在扫描工作区…"
+                case .running:
+                    emptyLabel.stringValue = "暂无打开的项目"
+                }
             }
+            clearItems()
+            lastSignature = ""
+            return
+        }
+
+        if !hasVisible && queryActive {
+            emptyLabel.isHidden = false
+            scroll.isHidden = true
+            emptyLabel.stringValue = "无匹配项目"
             clearItems()
             lastSignature = ""
             return
@@ -377,70 +367,56 @@ final class ProjectWallView: NSView {
             + historicalRows.map(\.id).joined(separator: "|")
             + "#\(layoutMode.rawValue)#\(density.rawValue)"
             + "#\(effMode.rawValue)#\(effDensity.rawValue)#\(Int(width))"
+            + "#q:\(searchQuery.lowercased())"
         if signature != lastSignature {
             rebuildItems()
             lastSignature = signature
         } else {
             refreshItemContent()
         }
-        needsLayout = true
     }
 
-    // MARK: - Controls
-
-    private func applyTabChrome(iconMode: Bool) {
-        for (i, mode) in ProjectWallLayout.allCases.enumerated() {
-            layoutControl.setToolTip(mode.title, forSegment: i)
-            if iconMode, #available(macOS 11.0, *) {
-                let config = NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)
-                let image = NSImage(systemSymbolName: mode.symbolName, accessibilityDescription: mode.title)?
-                    .withSymbolConfiguration(config)
-                layoutControl.setImage(image, forSegment: i)
-                layoutControl.setLabel("", forSegment: i)
-                layoutControl.setImageScaling(.scaleProportionallyDown, forSegment: i)
-            } else {
-                layoutControl.setImage(nil, forSegment: i)
-                layoutControl.setLabel(mode.title, forSegment: i)
-            }
+    private static func projectMatches(_ project: CursorProject, query: String) -> Bool {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if q.isEmpty { return true }
+        var fields: [String] = [
+            project.label,
+            project.id,
+            Preferences.projectDisplayTitle(label: project.label, projectId: project.id),
+        ]
+        if let note = Preferences.projectNote(for: project.id) {
+            fields.append(note)
         }
+        if let git = project.git {
+            fields.append(git.branch)
+            fields.append(contentsOf: git.recentCommits.prefix(5).map(\.subject))
+        }
+        return fields.contains { fuzzyMatch(haystack: $0, needle: q) }
     }
 
-    private func setLayoutMode(_ mode: ProjectWallLayout) {
-        layoutMode = mode
-        Preferences.projectWallLayout = mode
-        layoutControl.selectedSegment = ProjectWallLayout.allCases.firstIndex(of: mode) ?? 0
-        layoutPopup.selectItem(at: ProjectWallLayout.allCases.firstIndex(of: mode) ?? 0)
-        lastSignature = ""
-        rebuildItems()
-        needsLayout = true
+    private static func historicalMatches(_ project: HistoricalProject, query: String) -> Bool {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if q.isEmpty { return true }
+        var fields: [String] = [project.label, project.path, project.id]
+        if let note = Preferences.projectNote(for: project.id) {
+            fields.append(note)
+        }
+        fields.append(Preferences.projectDisplayTitle(label: project.label, projectId: project.id))
+        return fields.contains { fuzzyMatch(haystack: $0, needle: q) }
     }
 
-    @objc private func layoutChanged(_ sender: NSSegmentedControl) {
-        let idx = sender.selectedSegment
-        guard idx >= 0, idx < ProjectWallLayout.allCases.count else { return }
-        setLayoutMode(ProjectWallLayout.allCases[idx])
-    }
-
-    @objc private func layoutPopupChanged(_ sender: NSPopUpButton) {
-        let idx = sender.indexOfSelectedItem
-        guard idx >= 0, idx < ProjectWallLayout.allCases.count else { return }
-        setLayoutMode(ProjectWallLayout.allCases[idx])
-    }
-
-    @objc private func autoContinueToggled(_ sender: NSSwitch) {
-        Preferences.autoContinueOnError = (sender.state == .on)
-        refreshItemContent()
-        onAutoContinuePreferenceChanged?()
-    }
-
-    @objc private func densityChanged(_ sender: NSPopUpButton) {
-        let idx = sender.indexOfSelectedItem
-        guard idx >= 0, idx < ProjectWallDensity.allCases.count else { return }
-        density = ProjectWallDensity.allCases[idx]
-        Preferences.projectWallDensity = density
-        lastSignature = ""
-        rebuildItems()
-        needsLayout = true
+    /// Case-insensitive substring, else ordered subsequence (typo-tolerant fuzzy).
+    private static func fuzzyMatch(haystack: String, needle: String) -> Bool {
+        let h = haystack.lowercased()
+        let n = needle.lowercased()
+        if h.isEmpty { return n.isEmpty }
+        if h.contains(n) { return true }
+        var idx = h.startIndex
+        for ch in n {
+            guard let found = h[idx...].firstIndex(of: ch) else { return false }
+            idx = h.index(after: found)
+        }
+        return true
     }
 
     // MARK: - Items
@@ -1175,4 +1151,11 @@ private final class HistorySectionHeaderView: NSView {
 
 final class FlippedClipView: NSView {
     override var isFlipped: Bool { true }
+}
+
+extension ProjectWallView: NSSearchFieldDelegate {
+    func controlTextDidChange(_ obj: Notification) {
+        guard obj.object as? NSSearchField === searchField else { return }
+        applySearchFilter()
+    }
 }
