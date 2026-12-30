@@ -83,7 +83,7 @@ final class ProjectWallView: NSView {
 
         searchField.placeholderString = "搜索项目"
         searchField.font = Theme.monoFont(size: 11)
-        searchField.focusRingType = .exterior
+        searchField.focusRingType = .none
         searchField.sendsSearchStringImmediately = true
         searchField.sendsWholeSearchString = false
         searchField.target = self
