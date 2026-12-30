@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 
 /// Project wall with list / cards / icons layouts, plus a「历史项目」section.
 /// Narrow widths: icon tabs → compact popups → content auto-switches to strip-friendly layout.
@@ -57,6 +58,8 @@ final class ProjectWallView: NSView {
     private var feedRows: [TranscriptSession] = []
     private var searchQuery: String = ""
     private var selectedID: String?
+    /// Keyboard highlight while navigating search results (independent of feed `selectedID`).
+    private var keyboardFocus: KeyboardNavItem?
     private var itemViews: [String: NSView] = [:]
     private var historicalViews: [String: NSView] = [:]
     private var historySectionHeader: HistorySectionHeaderView?
@@ -67,6 +70,11 @@ final class ProjectWallView: NSView {
     private var presence: CursorPresence = .notRunning
     /// Last width used for effective layout mode/density (forces item rebuild when strip kicks in).
     private var lastEffectiveLayoutKey: String = ""
+
+    private enum KeyboardNavItem: Equatable {
+        case open(String)
+        case historical(String)
+    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -81,7 +89,7 @@ final class ProjectWallView: NSView {
         searchField.target = self
         searchField.action = #selector(searchChanged(_:))
         searchField.delegate = self
-        searchField.toolTip = "按名称 / 路径 / 备注 / 分支模糊搜索"
+        searchField.toolTip = "按名称 / 路径 / 备注 / 分支模糊搜索；有结果时回车进入列表，↑↓ 选择，回车打开，Esc 回到搜索"
         addSubview(searchField)
 
         layoutControl.segmentCount = ProjectWallLayout.allCases.count
@@ -147,6 +155,27 @@ final class ProjectWallView: NSView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    override var acceptsFirstResponder: Bool { true }
+
+    override func keyDown(with event: NSEvent) {
+        guard keyboardFocus != nil || !navigableItems().isEmpty else {
+            super.keyDown(with: event)
+            return
+        }
+        switch Int(event.keyCode) {
+        case kVK_DownArrow:
+            moveKeyboardFocus(delta: 1)
+        case kVK_UpArrow:
+            moveKeyboardFocus(delta: -1)
+        case kVK_Return, kVK_ANSI_KeypadEnter:
+            activateKeyboardFocusedItem()
+        case kVK_Escape:
+            returnFocusToSearchField()
+        default:
+            super.keyDown(with: event)
+        }
+    }
 
     override func layout() {
         super.layout()
@@ -342,6 +371,7 @@ final class ProjectWallView: NSView {
                     emptyLabel.stringValue = "暂无打开的项目"
                 }
             }
+            clearKeyboardFocus(refresh: false)
             clearItems()
             lastSignature = ""
             return
@@ -351,6 +381,7 @@ final class ProjectWallView: NSView {
             emptyLabel.isHidden = false
             scroll.isHidden = true
             emptyLabel.stringValue = "无匹配项目"
+            clearKeyboardFocus(refresh: false)
             clearItems()
             lastSignature = ""
             return
@@ -374,6 +405,7 @@ final class ProjectWallView: NSView {
         } else {
             refreshItemContent()
         }
+        revalidateKeyboardFocus()
     }
 
     private static func projectMatches(_ project: CursorProject, query: String) -> Bool {
@@ -455,6 +487,7 @@ final class ProjectWallView: NSView {
                 let captured = project
                 if let clickable = view as? ProjectClickableView {
                     clickable.onClick = { [weak self] in
+                        self?.clearKeyboardFocus(refresh: false)
                         self?.onOpenHistoricalProject?(captured)
                     }
                 }
@@ -477,6 +510,7 @@ final class ProjectWallView: NSView {
             view.isHidden = historyCollapsed
         }
         relayoutItems()
+        revalidateKeyboardFocus()
         needsLayout = true
     }
 
@@ -538,22 +572,24 @@ final class ProjectWallView: NSView {
     private func applyHistoricalContent(_ view: NSView, project: HistoricalProject) {
         let width = max(bounds.width, 1)
         let strip = width < Self.popupChromeWidth
+        let focused = isKeyboardFocused(.historical(project.id))
         if let list = view as? HistoricalProjectItemView {
-            list.apply(project)
+            list.apply(project, selected: focused)
         } else if let card = view as? ProjectCardItemView {
-            card.applyHistorical(project)
+            card.applyHistorical(project, selected: focused)
         } else if let icon = view as? ProjectIconItemView {
             let dens = effectiveDensity(for: width)
             let tile = strip
                 ? min(dens.iconTileSize, max(40, width - 8))
                 : dens.iconTileSize
-            icon.applyHistorical(project, tileSize: tile, hideName: strip)
+            icon.applyHistorical(project, tileSize: tile, hideName: strip, selected: focused)
         }
     }
 
     private func bind(_ view: NSView, project: CursorProject) {
         let id = project.id
         let click: () -> Void = { [weak self] in
+            self?.clearKeyboardFocus(refresh: false)
             self?.applyOptimisticSelection(id)
             self?.onSelectProject?(id)
         }
@@ -896,7 +932,12 @@ final class ProjectWallView: NSView {
     }
 
     private func applyContent(_ view: NSView, project: CursorProject) {
-        let selected = selectedID == project.id
+        let selected: Bool
+        if keyboardFocus != nil {
+            selected = isKeyboardFocused(.open(project.id))
+        } else {
+            selected = selectedID == project.id
+        }
         let width = max(bounds.width, 1)
         let effMode = effectiveLayoutMode(for: width)
         let effDensity = effectiveDensity(for: width)
@@ -912,6 +953,108 @@ final class ProjectWallView: NSView {
                 : effDensity.iconTileSize
             icon.apply(project, selected: selected, tileSize: tile, hideName: strip)
         }
+    }
+
+    // MARK: - Keyboard search navigation
+
+    private func navigableItems() -> [KeyboardNavItem] {
+        var items = rows.map { KeyboardNavItem.open($0.id) }
+        if !historyCollapsed {
+            items += historicalRows.map { KeyboardNavItem.historical($0.id) }
+        }
+        return items
+    }
+
+    private func isKeyboardFocused(_ item: KeyboardNavItem) -> Bool {
+        keyboardFocus == item
+    }
+
+    private func clearKeyboardFocus(refresh: Bool) {
+        guard keyboardFocus != nil else { return }
+        keyboardFocus = nil
+        if refresh { refreshItemContent() }
+    }
+
+    private func revalidateKeyboardFocus() {
+        guard let focus = keyboardFocus else { return }
+        if !navigableItems().contains(focus) {
+            keyboardFocus = nil
+            refreshItemContent()
+        }
+    }
+
+    @discardableResult
+    private func focusFirstSearchResult() -> Bool {
+        if rows.isEmpty, !historicalRows.isEmpty, historyCollapsed {
+            toggleHistoryCollapsed()
+        }
+        let items = navigableItems()
+        guard let first = items.first else { return false }
+        setKeyboardFocus(first)
+        window?.makeFirstResponder(self)
+        return true
+    }
+
+    private func setKeyboardFocus(_ item: KeyboardNavItem) {
+        guard keyboardFocus != item else {
+            scrollKeyboardFocusIntoView()
+            return
+        }
+        keyboardFocus = item
+        refreshItemContent()
+        scrollKeyboardFocusIntoView()
+    }
+
+    private func moveKeyboardFocus(delta: Int) {
+        let items = navigableItems()
+        guard !items.isEmpty else { return }
+        if let focus = keyboardFocus, let idx = items.firstIndex(of: focus) {
+            if delta < 0, idx == 0 {
+                returnFocusToSearchField()
+                return
+            }
+            let next = min(max(idx + delta, 0), items.count - 1)
+            setKeyboardFocus(items[next])
+        } else {
+            setKeyboardFocus(delta >= 0 ? items[0] : items[items.count - 1])
+        }
+        window?.makeFirstResponder(self)
+    }
+
+    private func activateKeyboardFocusedItem() {
+        guard let focus = keyboardFocus else {
+            _ = focusFirstSearchResult()
+            return
+        }
+        switch focus {
+        case .open(let id):
+            clearKeyboardFocus(refresh: false)
+            applyOptimisticSelection(id)
+            onSelectProject?(id)
+        case .historical(let id):
+            guard let project = historicalRows.first(where: { $0.id == id }) else { return }
+            clearKeyboardFocus(refresh: true)
+            onOpenHistoricalProject?(project)
+        }
+    }
+
+    private func returnFocusToSearchField() {
+        clearKeyboardFocus(refresh: true)
+        window?.makeFirstResponder(searchField)
+    }
+
+    private func scrollKeyboardFocusIntoView() {
+        guard let focus = keyboardFocus else { return }
+        let view: NSView?
+        switch focus {
+        case .open(let id):
+            view = itemViews[id]
+        case .historical(let id):
+            view = historicalViews[id]
+        }
+        guard let view, !view.isHidden else { return }
+        let pad = view.bounds.insetBy(dx: -4, dy: -8)
+        view.scrollToVisible(pad)
     }
 
     private func sessions(forLabel label: String) -> [TranscriptSession] {
@@ -1156,6 +1299,31 @@ final class FlippedClipView: NSView {
 extension ProjectWallView: NSSearchFieldDelegate {
     func controlTextDidChange(_ obj: Notification) {
         guard obj.object as? NSSearchField === searchField else { return }
+        // Typing refinements drop list focus; Enter can re-enter results.
+        clearKeyboardFocus(refresh: false)
         applySearchFilter()
+    }
+
+    func control(
+        _ control: NSControl,
+        textView: NSTextView,
+        doCommandBy commandSelector: Selector
+    ) -> Bool {
+        guard control === searchField else { return false }
+        if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+            let queryActive = !searchField.stringValue
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .isEmpty
+            guard queryActive else { return false }
+            return focusFirstSearchResult()
+        }
+        if commandSelector == #selector(NSResponder.moveDown(_:)) {
+            let queryActive = !searchField.stringValue
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .isEmpty
+            guard queryActive else { return false }
+            return focusFirstSearchResult()
+        }
+        return false
     }
 }

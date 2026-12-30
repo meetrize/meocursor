@@ -578,7 +578,7 @@ final class ProjectCardItemView: ProjectClickableView {
     }
 
     /// Card chrome for closed / historical workspaces (open on click).
-    func applyHistorical(_ project: HistoricalProject) {
+    func applyHistorical(_ project: HistoricalProject, selected: Bool = false) {
         chatSplit.isHidden = true
         scmSplit.isHidden = true
         displayedGit = nil
@@ -597,8 +597,10 @@ final class ProjectCardItemView: ProjectClickableView {
         glyphBox.layer?.backgroundColor = Theme.secondaryText.withAlphaComponent(0.10).cgColor
         glyph.textColor = Theme.secondaryText
         layer?.backgroundColor = Theme.panel.cgColor
-        layer?.borderColor = Theme.divider.cgColor
-        layer?.borderWidth = 1
+        layer?.borderColor = selected
+            ? Theme.busy.withAlphaComponent(0.7).cgColor
+            : Theme.divider.cgColor
+        layer?.borderWidth = selected ? 1.5 : 1
         layer?.cornerRadius = 8
 
         let noteTip = Preferences.projectNote(for: project.id).map { "\n备注：\($0)" } ?? ""
@@ -735,7 +737,12 @@ final class ProjectIconItemView: ProjectClickableView {
     }
 
     /// Icon tile for closed / historical workspaces (open on click).
-    func applyHistorical(_ project: HistoricalProject, tileSize: CGFloat, hideName: Bool = false) {
+    func applyHistorical(
+        _ project: HistoricalProject,
+        tileSize: CGFloat,
+        hideName: Bool = false,
+        selected: Bool = false
+    ) {
         alphaValue = 0.92
         glyph.stringValue = ProjectNameGlyph.abbreviation(project.label)
         glyph.font = Theme.kpiFont(size: max(hideName ? 14 : 16, tileSize * (hideName ? 0.34 : 0.28)))
@@ -750,8 +757,10 @@ final class ProjectIconItemView: ProjectClickableView {
         statusMark.isHidden = true
         tile.layer?.cornerRadius = hideName ? 8 : 12
         tile.layer?.backgroundColor = Theme.panel.cgColor
-        tile.layer?.borderColor = Theme.divider.cgColor
-        tile.layer?.borderWidth = 1
+        tile.layer?.borderColor = selected
+            ? Theme.busy.withAlphaComponent(0.75).cgColor
+            : Theme.divider.cgColor
+        tile.layer?.borderWidth = selected ? 2 : 1
 
         let noteTip = Preferences.projectNote(for: project.id).map { "\n备注：\($0)" } ?? ""
         toolTip = "在 Cursor 中重新打开\n\(project.path)\(noteTip)\n右键可编辑备注"
@@ -808,9 +817,13 @@ final class HistoricalProjectItemView: ProjectClickableView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func apply(_ project: HistoricalProject) {
+    func apply(_ project: HistoricalProject, selected: Bool = false) {
         nameLabel.stringValue = Preferences.projectDisplayTitle(label: project.label, projectId: project.id)
         pathLabel.stringValue = abbreviateHomePath(project.path)
+        layer?.borderColor = selected
+            ? Theme.busy.withAlphaComponent(0.7).cgColor
+            : Theme.divider.cgColor
+        layer?.borderWidth = selected ? 1.5 : 1
         let noteTip = Preferences.projectNote(for: project.id).map { "\n备注：\($0)" } ?? ""
         toolTip = "在 Cursor 中重新打开\n\(project.path)\(noteTip)\n右键可编辑备注"
     }
